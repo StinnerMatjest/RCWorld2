@@ -17,6 +17,7 @@ import VisitGallery, { type VisitGalleryImage } from "@/app/components/parkpage/
 import PhotoViewer from "@/app/components/parkpage/PhotoViewer";
 import type { Park, Visit, RatingWarningType, RollerCoaster } from "@/app/types";
 import type { ParkRanks } from "@/app/utils/parkRanks";
+import { useVisitRanks } from "@/app/hooks/useVisitRanks";
 import { useAdminMode } from "@/app/context/AdminModeContext";
 import { isFramingPreview } from "@/app/lib/framingPreview";
 import LoadingSpinner from "@/app/components/LoadingSpinner";
@@ -199,6 +200,8 @@ const ParkPage: React.FC<ParkPageClientProps> = ({
   // visit switcher). A park with only drafts opens on the newest draft for admins.
   const activeVisit = selectedRating ?? visibleRatings.find((r) => r.published) ?? visibleRatings[0];
   const activeRatingId = activeVisit?.id;
+  // `ratings` is newest first, and the server ranked that newest visit.
+  const ranks = useVisitRanks(park?.id, activeVisit, ratings[0]?.id, initialRanks);
 
   useEffect(() => {
     if (!park?.id || !activeRatingId) {
@@ -360,7 +363,7 @@ const ParkPage: React.FC<ParkPageClientProps> = ({
       {isAdminMode && <div className="hidden lg:flex justify-end mb-3">{adminMenu}</div>}
 
       {/* Phones: the scorecard opens the review and is its table of contents. Desktop has it in the left rail. */}
-      <ParkScorecard rating={activeVisit} ranks={initialRanks} className="lg:hidden mb-10" />
+      <ParkScorecard rating={activeVisit} ranks={ranks} className="lg:hidden mb-10" />
 
       <div id="section-description" className="scroll-mt-6 mb-12">
         <h2 className="text-4xl font-bold text-white tracking-tight">Introduction</h2>
@@ -419,7 +422,7 @@ const ParkPage: React.FC<ParkPageClientProps> = ({
         visit={activeVisit ?? null}
         visitCount={ratings.length}
         cardRating={ratings.find((r) => r.published) ?? ratings[0] ?? null}
-        ranks={initialRanks}
+        ranks={ranks}
         isAdminMode={isAdminMode}
         onUpdate={() => { fetchParkData(); refreshRatings(); }}
         onOpenPhoto={openPhoto}
@@ -446,7 +449,7 @@ const ParkPage: React.FC<ParkPageClientProps> = ({
             {activeVisit && (
               <div className="sticky top-6">
                 <VisitSwitcher visits={visibleRatings} active={activeVisit} parkSlug={park.slug} label="Visit date:" className="mb-3" />
-                <ParkScorecard rating={activeVisit} ranks={initialRanks} />
+                <ParkScorecard rating={activeVisit} ranks={ranks} />
               </div>
             )}
           </aside>
@@ -534,7 +537,7 @@ const ParkPage: React.FC<ParkPageClientProps> = ({
 
       {/* --- Delete modal --- */}
       {showDeleteModal && (
-        <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-fade-in">
+        <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/90 p-4 animate-fade-in">
           <div className="bg-slate-900 border border-slate-700 rounded-2xl p-6 w-full max-w-lg shadow-2xl flex flex-col max-h-[85vh]">
             {deleteContext === "select" && (
               <>

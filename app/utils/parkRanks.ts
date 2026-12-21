@@ -41,6 +41,16 @@ const MIN_COUNTRY_PARKS = 1;
 
 const num = (v: unknown) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
 
+/** The ranked row of a park with the scores of one of its visits swapped in. */
+function withVisitScores(park: RankedPark, visit: Record<string, unknown>): RankedPark {
+  const row: RankedPark = { ...park, overall: visit.overall as number };
+  for (const g of PARK_GROUPS) {
+    row[g.ranked[0]] = visit[g.visit[0]];
+    row[g.ranked[1]] = visit[g.visit[1]];
+  }
+  return row;
+}
+
 /** Competition ranking: ties share the best position (1, 1, 3). */
 function rankOf(scores: { id: number; score: number }[], id: number): RankStat | null {
   const me = scores.find((s) => s.id === id);
@@ -49,8 +59,14 @@ function rankOf(scores: { id: number; score: number }[], id: number): RankStat |
   return { rank: higher + 1, total: scores.length };
 }
 
-export function computeParkRanks(all: RankedPark[], parkId: number): ParkRanks | null {
-  const rated = all.filter((p) => num(p.overall) > 0);
+/**
+ * Ranks the park among every park's latest visit. Pass `visit` to rank an
+ * older visit instead: its scores stand in for the park's latest ones, so the
+ * ranks answer "where would this visit's scores place the park today".
+ */
+export function computeParkRanks(all: RankedPark[], parkId: number, visit?: Record<string, unknown>): ParkRanks | null {
+  const rows = visit ? all.map((p) => (p.id === parkId ? withVisitScores(p, visit) : p)) : all;
+  const rated = rows.filter((p) => num(p.overall) > 0);
   const me = rated.find((p) => p.id === parkId);
   if (!me) return null;
 
