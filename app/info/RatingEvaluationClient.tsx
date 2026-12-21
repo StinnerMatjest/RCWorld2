@@ -182,7 +182,6 @@ const groups: GroupBlock[] = [
           "General service",
           "Park policies",
           "Staggered openings",
-          "Parking fees",
           "Merchandise",
         ],
       },

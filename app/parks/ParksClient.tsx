@@ -40,7 +40,7 @@ const CRITERIA: { key: SortKey; label: string; short: string }[] = [
 const MEDALS: Record<number, string> = { 0: "🥇", 1: "🥈", 2: "🥉" };
 
 function scoreColor(value: number): { bg: string; text: string } {
-  if (value >= 11) return { bg: "bg-[#FCD34D]/20", text: "text-[#FCD34D]" };
+  if (value >= 11) return { bg: "bg-[#F2B01E]/20", text: "text-[#F2B01E]" };
   if (value >= 10) return { bg: "bg-[#F472B6]/20", text: "text-[#F472B6]" };
   if (value >= 9) return { bg: "bg-[#C4B5FD]/20", text: "text-[#C4B5FD]" };
   if (value >= 8) return { bg: "bg-[#60A5FA]/20", text: "text-[#60A5FA]" };

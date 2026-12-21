@@ -1,12 +1,13 @@
 // ─── Rating palette — single source of truth ─────────────────────────────────
-// Top half (8–11) is a rarity ladder (blue → purple → pink → gold);
+// Top half (8–11) is a rarity ladder (blue → purple → pink → gold). Gold is a
+// deeper, warmer amber than the 5s yellow (#FDE047) and always carries a glow.
 // bottom half (0.5–7.5) is a traffic-light heat scale.
 // See docs/rating-palette.html for swatches on the site background.
 
 export type RatingTier = { min: number; hex: string; label: string; familyLabel?: string };
 
 export const RATING_TIERS: RatingTier[] = [
-  { min: 11,  hex: "#FCD34D", label: "Legendary" },
+  { min: 11,  hex: "#F2B01E", label: "Legendary" },
   { min: 10,  hex: "#F472B6", label: "World Class" },
   { min: 9,   hex: "#C4B5FD", label: "Elite" },
   { min: 8,   hex: "#60A5FA", label: "Fantastic", familyLabel: "Extraordinary Family" },
@@ -34,7 +35,7 @@ export const getRatingColor = (rating: number | string) => {
 
   // ⭐ 11 — Legendary (gold + glow)
   if (rating >= 11) {
-    return "text-[#FCD34D] drop-shadow-[0_0_4px_rgba(252,211,77,0.4)]";
+    return "text-[#F2B01E] drop-shadow-[0_0_8px_rgba(242,176,30,0.6)]";
   }
 
   // 💖 10 — World Class (mythic pink)
