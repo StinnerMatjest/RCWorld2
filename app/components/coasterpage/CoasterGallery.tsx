@@ -52,11 +52,18 @@ const CoasterImageManagerModal = ({
 
     // Select Mode State
     const [parkImages, setParkImages] = useState<any[]>([]);
-    const [selectedParkImageUrl, setSelectedParkImageUrl] = useState<string | null>(null);
+    // Any number of park photos can be picked at once, in the order they were clicked.
+    const [selectedParkImageUrls, setSelectedParkImageUrls] = useState<string[]>([]);
     const [loadingParkImages, setLoadingParkImages] = useState(true);
 
     // Upload Mode State
     const [files, setFiles] = useState<File[]>([]);
+
+    // With several photos at once there is no single caption or header image.
+    const isBulk = (mode === "select" ? selectedParkImageUrls.length : files.length) > 1;
+
+    const toggleParkImage = (path: string) =>
+        setSelectedParkImageUrls(urls => urls.includes(path) ? urls.filter(u => u !== path) : [...urls, path]);
 
     useEffect(() => {
         if (mode === "select" && parkImages.length === 0) {
@@ -83,19 +90,27 @@ const CoasterImageManagerModal = ({
 
         try {
             if (mode === "select") {
-                if (!selectedParkImageUrl) throw new Error("Please select an image first.");
+                if (selectedParkImageUrls.length === 0) throw new Error("Please select an image first.");
 
-                const title = `${coasterName}${isHeader ? " - HEADER" : ""}`;
-                const res = await fetch(`/api/coasters/${coasterId}/gallery`, {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ path: selectedParkImageUrl, title, description, isHeader })
-                });
-                if (!res.ok) throw new Error("Failed to save image to coaster gallery.");
+                for (let i = 0; i < selectedParkImageUrls.length; i++) {
+                    const fileSuffix = isBulk ? ` (${i + 1})` : "";
+                    const title = `${coasterName}${fileSuffix}${!isBulk && isHeader ? " - HEADER" : ""}`;
+                    const res = await fetch(`/api/coasters/${coasterId}/gallery`, {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                            path: selectedParkImageUrls[i],
+                            title,
+                            description: isBulk ? "" : description,
+                            isHeader: isBulk ? false : isHeader,
+                        })
+                    });
+                    if (!res.ok) throw new Error("Failed to save image to coaster gallery.");
+                    setUploadProgress(i + 1);
+                }
 
             } else {
                 if (files.length === 0) throw new Error("Please select files to upload.");
-                const isBulk = files.length > 1;
 
                 for (let i = 0; i < files.length; i++) {
                     const file = files[i];
@@ -161,7 +176,7 @@ const CoasterImageManagerModal = ({
                         <div className="flex flex-col items-center justify-center py-20 space-y-4">
                             <LoadingSpinner />
                             <p className="text-white font-bold">
-                                {mode === "upload" ? `Uploading ${uploadProgress} of ${files.length}...` : "Saving to gallery..."}
+                                {mode === "upload" ? `Uploading ${uploadProgress} of ${files.length}...` : `Saving ${uploadProgress} of ${selectedParkImageUrls.length}...`}
                             </p>
                         </div>
                     ) : (
@@ -173,13 +188,13 @@ const CoasterImageManagerModal = ({
                                         <div className="flex justify-center py-10"><LoadingSpinner /></div>
                                     ) : parkImages.length === 0 ? (
                                         <p className="text-center text-slate-400 py-10">No images found in the park gallery.</p>
-                                    ) : (
+                                    ) : (<>
                                         <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-3 max-h-[40vh] overflow-y-auto p-2 bg-slate-950 rounded-xl border border-slate-800">
                                             {parkImages.map(img => (
                                                 <div
                                                     key={img.id}
-                                                    onClick={() => setSelectedParkImageUrl(img.path)}
-                                                    className={`relative aspect-square rounded-lg overflow-hidden cursor-pointer border-2 transition-all ${selectedParkImageUrl === img.path ? "border-brand scale-95 shadow-[0_0_15px_rgba(var(--brand-rgb),0.3)]" : "border-transparent hover:border-slate-600"}`}
+                                                    onClick={() => toggleParkImage(img.path)}
+                                                    className={`relative aspect-square rounded-lg overflow-hidden cursor-pointer border-2 transition-all ${selectedParkImageUrls.includes(img.path) ? "border-brand scale-95 shadow-[0_0_15px_rgba(var(--brand-rgb),0.3)]" : "border-transparent hover:border-slate-600"}`}
                                                 >
                                                     {/\.(mp4|webm|ogg)$/i.test(img.path) ? (
                                                         <VideoThumb src={img.path} className="w-full h-full" />
@@ -188,13 +203,14 @@ const CoasterImageManagerModal = ({
                                                         // eslint-disable-next-line @next/next/no-img-element
                                                         <img src={variantUrl(img.path, 480)} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover" />
                                                     )}
-                                                    {selectedParkImageUrl === img.path && (
+                                                    {selectedParkImageUrls.includes(img.path) && (
                                                         <div className="absolute top-2 right-2 bg-brand text-white p-1 rounded-full"><svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth="3" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg></div>
                                                     )}
                                                 </div>
                                             ))}
                                         </div>
-                                    )}
+                                        {selectedParkImageUrls.length > 0 && <p className="text-xs text-brand font-semibold">{selectedParkImageUrls.length} photo(s) selected. Tap a photo again to deselect it.</p>}
+                                    </>)}
                                 </div>
                             )}
 
@@ -218,10 +234,10 @@ const CoasterImageManagerModal = ({
                                 <div>
                                     <label className="block text-sm font-bold mb-2 text-slate-300">Caption / Description</label>
                                     <textarea
-                                        value={mode === "upload" && files.length > 1 ? "" : description}
+                                        value={isBulk ? "" : description}
                                         onChange={(e) => setDescription(e.target.value)}
-                                        disabled={mode === "upload" && files.length > 1}
-                                        placeholder={mode === "upload" && files.length > 1 ? "Disabled for bulk uploads" : "Optional image description"}
+                                        disabled={isBulk}
+                                        placeholder={isBulk ? "Disabled when adding several photos" : "Optional image description"}
                                         rows={2}
                                         className="w-full p-3 rounded-xl bg-slate-900 border border-slate-700 text-white placeholder-slate-500 focus:ring-1 focus:ring-brand focus:border-brand outline-none disabled:opacity-50"
                                     />
@@ -229,12 +245,12 @@ const CoasterImageManagerModal = ({
                                 <label className="flex items-center gap-3 cursor-pointer">
                                     <input
                                         type="checkbox"
-                                        checked={mode === "upload" && files.length > 1 ? false : isHeader}
+                                        checked={isBulk ? false : isHeader}
                                         onChange={(e) => setIsHeader(e.target.checked)}
-                                        disabled={mode === "upload" && files.length > 1}
+                                        disabled={isBulk}
                                         className="w-5 h-5 accent-brand disabled:opacity-50"
                                     />
-                                    <span className={`text-sm font-bold ${mode === "upload" && files.length > 1 ? "text-slate-600" : "text-slate-300"}`}>
+                                    <span className={`text-sm font-bold ${isBulk ? "text-slate-600" : "text-slate-300"}`}>
                                         Set as Header Image
                                     </span>
                                 </label>
