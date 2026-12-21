@@ -18,14 +18,17 @@ async function getCoasters() {
     });
     if (!res.ok) return [];
     const data = await res.json();
-    return (data.coasters ?? []).filter((c: { rating?: number | null }) => (c.rating ?? 0) > 0);
+    return data.coasters ?? [];
   } catch {
     return [];
   }
 }
 
 export default async function Page() {
-  const coasters = await getCoasters();
+  const allCoasters = await getCoasters();
+  // The list shows rated coasters only; the header also counts every one we have ridden.
+  const coasters = allCoasters.filter((c: { rating?: number | null }) => (c.rating ?? 0) > 0);
+  const riddenCount = allCoasters.filter((c: { haveRidden?: boolean }) => c.haveRidden).length;
 
   const ranked = [...coasters]
     .sort((a: any, b: any) => {
@@ -59,9 +62,9 @@ export default async function Page() {
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
       />
-      <CoasterLibraryClient initialCoasters={coasters.map((c: any) => ({
+      <CoasterLibraryClient riddenCount={riddenCount} initialCoasters={coasters.map((c: any) => ({
         id: c.id, name: c.name, slug: c.slug, manufacturerName: c.manufacturerName, model: c.model, scale: c.scale,
-        haveRidden: c.haveRidden, isBestCoaster: c.isBestCoaster, rideCount: c.rideCount, visitCount: c.visitCount,
+        haveRidden: c.haveRidden, hasReview: c.hasReview, isBestCoaster: c.isBestCoaster, rideCount: c.rideCount, visitCount: c.visitCount,
         rating: c.rating, tieRank: c.tieRank, parkId: c.parkId, parkName: c.parkName, country: c.country, year: c.year,
         lastVisitDate: c.lastVisitDate, specs: c.specs ?? null,
       }))} />

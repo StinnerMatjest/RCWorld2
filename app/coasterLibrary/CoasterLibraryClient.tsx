@@ -7,6 +7,7 @@ import { getRatingColor } from "@/app/utils/design";
 import { slugify } from "@/app/lib/slug";
 import { useSearch } from "@/app/context/SearchContext";
 import LoadingSpinner from "@/app/components/LoadingSpinner";
+import { useAdminMode } from "@/app/context/AdminModeContext";
 import type { RollerCoasterSpecs } from "@/app/types";
 
 type Coaster = {
@@ -16,6 +17,7 @@ type Coaster = {
   model: string;
   scale: string;
   haveRidden: boolean;
+  hasReview: boolean;
   isBestCoaster: boolean;
   rideCount: number;
   visitCount: number;
@@ -95,6 +97,7 @@ function parseCoasterList(raw: any[]): Coaster[] {
     model: c.model,
     scale: c.scale,
     haveRidden: c.haveRidden,
+    hasReview: c.hasReview === true,
     isBestCoaster: c.isBestCoaster,
     rideCount: c.rideCount ?? 0,
     visitCount: c.visitCount ?? 1,
@@ -123,10 +126,15 @@ function parseCoasterList(raw: any[]): Coaster[] {
 }
 
 // ——— Inner Component ———
-function CoasterRatingsContent({ initialCoasters }: { initialCoasters?: any[] }) {
+function CoasterRatingsContent({ initialCoasters, riddenCount: initialRiddenCount }: { initialCoasters?: any[]; riddenCount?: number }) {
+  const { isAdminMode } = useAdminMode();
   const [coasters, setCoasters] = useState<Coaster[]>(() =>
     initialCoasters ? parseCoasterList(initialCoasters) : []
   );
+  // Every coaster we have ridden, rated or not (the list itself only holds rated ones).
+  const [riddenCount, setRiddenCount] = useState(initialRiddenCount ?? 0);
+  // Admin only: narrow the list to coasters with / without a written review.
+  const [reviewFilter, setReviewFilter] = useState<"all" | "with" | "without">("all");
   const [loading, setLoading] = useState(!initialCoasters);
   const [error, setError] = useState("");
   const [sortBy, setSortBy] = useState<ColumnKey | "name">("rating");
@@ -215,6 +223,7 @@ function CoasterRatingsContent({ initialCoasters }: { initialCoasters?: any[] })
         const data = await res.json();
         if (!data || !Array.isArray(data.coasters)) throw new Error("Unexpected data");
         setCoasters(parseCoasterList(data.coasters));
+        setRiddenCount(data.coasters.filter((c: { haveRidden?: boolean }) => c.haveRidden).length);
       } catch (err: any) {
         setError(err?.message ?? "An unexpected error occurred");
       } finally {
@@ -223,10 +232,15 @@ function CoasterRatingsContent({ initialCoasters }: { initialCoasters?: any[] })
     })();
   }, []);
 
+  const reviewFiltered = useMemo<Coaster[]>(() => {
+    if (!isAdminMode || reviewFilter === "all") return coasters;
+    return coasters.filter(c => c.hasReview === (reviewFilter === "with"));
+  }, [coasters, isAdminMode, reviewFilter]);
+
   const filtered = useMemo<Coaster[]>(() => {
-    if (!q) return coasters;
-    if (maker) return coasters.filter(c => c.manufacturer === maker);
-    return coasters.filter(c => {
+    if (!q) return reviewFiltered;
+    if (maker) return reviewFiltered.filter(c => c.manufacturer === maker);
+    return reviewFiltered.filter(c => {
       const hay = [
         c.name, c.parkName, c.country, c.manufacturer, c.model, c.specs?.type,
         c.specs?.classification?.replace(/\|/g, " "), String(c.year),
@@ -235,7 +249,7 @@ function CoasterRatingsContent({ initialCoasters }: { initialCoasters?: any[] })
       ].filter(Boolean).join(" ").toLowerCase();
       return hay.includes(q);
     });
-  }, [coasters, q, maker]);
+  }, [reviewFiltered, q, maker]);
 
   const sorted = useMemo<Coaster[]>(() => {
     return [...filtered].sort((a, b) => {
@@ -316,6 +330,7 @@ function CoasterRatingsContent({ initialCoasters }: { initialCoasters?: any[] })
           {coasters.length > 0 && (
             <div className="grid grid-cols-2 gap-x-6 gap-y-5 sm:flex sm:flex-wrap sm:gap-6 mt-8">
               {[
+                { label: "Coasters ridden", value: Math.max(riddenCount, coasters.length).toLocaleString() },
                 { label: "Coasters rated", value: coasters.length.toLocaleString() },
                 { label: "Parks visited", value: new Set(coasters.map(c => c.parkId)).size.toLocaleString() },
                 { label: "Total rides", value: coasters.reduce((s, c) => s + (c.rideCount ?? 0), 0).toLocaleString() },
@@ -358,6 +373,19 @@ function CoasterRatingsContent({ initialCoasters }: { initialCoasters?: any[] })
             </div>
           </div>
         </div>
+
+        {isAdminMode && (
+          <div className="flex justify-center">
+            <button
+              onClick={() => setReviewFilter(f => f === "all" ? "with" : f === "with" ? "without" : "all")}
+              className={`px-3 py-1 rounded-full text-xs font-semibold border transition cursor-pointer ${reviewFilter === "all"
+                ? "bg-slate-900 border-slate-700 text-slate-400 hover:border-slate-500 hover:text-slate-300"
+                : "bg-brand/10 border-brand/40 text-brand/80"}`}
+            >
+              Review: {reviewFilter === "all" ? "any" : reviewFilter === "with" ? "has review" : "no review"}
+            </button>
+          </div>
+        )}
 
         {/* detail toggles: which extras show on each row */}
         <div className="hidden sm:flex flex-wrap justify-center gap-1.5">
@@ -565,10 +593,10 @@ function HeadSort({ label, k, sortBy, sortDir, onSort, right }: {
   );
 }
 
-export default function CoasterRatingsPage({ initialCoasters }: { initialCoasters?: any[] }) {
+export default function CoasterRatingsPage({ initialCoasters, riddenCount }: { initialCoasters?: any[]; riddenCount?: number }) {
   return (
     <Suspense fallback={<div className="min-h-screen bg-slate-950 flex items-center justify-center"><LoadingSpinner /></div>}>
-      <CoasterRatingsContent initialCoasters={initialCoasters} />
+      <CoasterRatingsContent initialCoasters={initialCoasters} riddenCount={riddenCount} />
     </Suspense>
   );
 }
