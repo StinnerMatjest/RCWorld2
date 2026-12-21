@@ -7,6 +7,7 @@ import { motion } from "framer-motion";
 import { FocusedImage } from "../FocusedImage";
 import { getRatingColor, getRatingHex, getParkFlag } from "@/app/utils/design";
 import { getDaysUntil } from "@/app/utils/trips";
+import { visitPath } from "@/app/lib/visitSlug";
 import type { Trip } from "./TripCard";
 
 type Visit = {
@@ -194,7 +195,7 @@ function VisitTile({ visit }: { visit: Visit }) {
         {visitDateLabel(visit.date)}
       </span>
       {published ? (
-        <Link href={`/park/${visit.slug}?visit=${visit.ratingId}`} className={cardClass}>
+        <Link href={visitPath(visit.slug, visit.date)} className={cardClass}>
           {card}
         </Link>
       ) : (

@@ -6,6 +6,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import type { Visit } from "@/app/types";
 import { getRatingColor } from "@/app/utils/design";
 import { formatScore } from "@/app/utils/parkRanks";
+import { visitSlugOf } from "@/app/lib/visitSlug";
 
 // Fixed timezone: the server and a visitor in another timezone must render
 // the same text, or hydration fails and the page is rebuilt client-side.
@@ -79,7 +80,7 @@ export default function VisitSwitcher({ visits, active, parkSlug, label, classNa
                 return (
                   <li key={v.id}>
                     <button
-                      onClick={() => { if (!isCurrent) router.push(`/park/${parkSlug}?visit=${v.id}`); setOpen(false); }}
+                      onClick={() => { if (!isCurrent) router.push(`/park/${parkSlug}/${visitSlugOf(v, visits)}`); setOpen(false); }}
                       className={`w-full flex items-center gap-2 px-3 py-2.5 text-left transition-colors ${isCurrent ? "bg-brand/10 cursor-default" : "hover:bg-slate-800 cursor-pointer"}`}
                     >
                       <span className={`flex-1 text-sm ${isCurrent ? "text-white font-medium" : "text-slate-300"}`}>{formatVisitDate(v.date)}</span>

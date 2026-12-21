@@ -1,13 +1,18 @@
-import { permanentRedirect, notFound } from "next/navigation";
-import ParkPageClient from "./ParkPageClient";
+// One page for /park/liseberg and /park/liseberg/2026-04-25 (the optional
+// [[...visit]] segment holds the visit's slug, see app/lib/visitSlug.ts), so
+// switching visits keeps the page mounted.
+import { permanentRedirect, redirect, notFound } from "next/navigation";
+import ParkPageClient from "../ParkPageClient";
 import { LEGACY_PARK_SLUGS } from "@/app/lib/slug";
+import { findVisitBySlug, visitSlugOf } from "@/app/lib/visitSlug";
 import { computeParkRanks, type ParkRanks, type RankedPark } from "@/app/utils/parkRanks";
 
 type PageProps = {
   params: Promise<{
     id: string;
+    visit?: string[];
   }>;
-  searchParams: Promise<{ visit?: string }>;
+  searchParams: Promise<{ visit?: string; [param: string]: string | undefined }>;
 };
 
 type Scores = {
@@ -199,8 +204,10 @@ export async function generateMetadata({ params }: PageProps) {
 }
 
 export default async function Page({ params, searchParams }: PageProps) {
-  const { id } = await params;
-  const { visit } = await searchParams;
+  const { id, visit: visitSegments } = await params;
+  const { visit: legacyVisitId, ...otherParams } = await searchParams;
+  if (visitSegments && visitSegments.length > 1) notFound();
+  const visitSlug = visitSegments?.[0];
   const isNumeric = /^\d+$/.test(id);
   const [data, scores, review] = await Promise.all([getPark(id), getScores(id), getReviewTexts(id)]);
 
@@ -211,16 +218,25 @@ export default async function Page({ params, searchParams }: PageProps) {
   }
 
   if (isNumeric && data.slug) {
-    permanentRedirect(`/park/${data.slug}`);
+    permanentRedirect(`/park/${data.slug}${visitSlug ? `/${visitSlug}` : ""}`);
   }
 
   // Server-render the published review prose into the initial HTML (same text the
   // client shows). Honor ?visit= deep links when they name a published rating;
   // otherwise fall back to the latest published visit (the client default).
   const [ratings, coasters, ranks] = await Promise.all([getRatings(data.id), getCoasters(data.id), getParkRanks(data.id)]);
-  const requestedId = visit ? Number(visit) : NaN;
-  const activeRatingId =
-    ratings.find((r: any) => r.id === requestedId)?.id ?? ratings[0]?.id ?? null;
+
+  // Old links, /park/liseberg?visit=102, go to the visit's own address.
+  const legacyVisit = legacyVisitId ? ratings.find((r: any) => r.id === Number(legacyVisitId)) : undefined;
+  if (legacyVisit) {
+    const rest = new URLSearchParams(otherParams as Record<string, string>).toString();
+    permanentRedirect(`/park/${data.slug}/${visitSlugOf(legacyVisit, ratings)}${rest ? `?${rest}` : ""}`);
+  }
+
+  // A visit address that names no published visit falls back to the park page.
+  const requestedVisit = visitSlug ? findVisitBySlug(ratings, visitSlug) : undefined;
+  if (visitSlug && !requestedVisit) redirect(`/park/${data.slug}`);
+  const activeRatingId = requestedVisit?.id ?? ratings[0]?.id ?? null;
   const [texts, galleryImages] = activeRatingId
     ? await Promise.all([getParkTexts(data.id, activeRatingId), getVisitGallery(activeRatingId)])
     : [{ explanations: {}, sectionImages: {}, sectionLayouts: {}, sectionSpoilers: {} }, [] as any[]];

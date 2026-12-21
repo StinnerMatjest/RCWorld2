@@ -18,6 +18,7 @@ import PhotoViewer from "@/app/components/parkpage/PhotoViewer";
 import type { Park, Visit, RatingWarningType, RollerCoaster } from "@/app/types";
 import type { ParkRanks } from "@/app/utils/parkRanks";
 import { useVisitRanks } from "@/app/hooks/useVisitRanks";
+import { findVisitBySlug } from "@/app/lib/visitSlug";
 import { useAdminMode } from "@/app/context/AdminModeContext";
 import { isFramingPreview } from "@/app/lib/framingPreview";
 import LoadingSpinner from "@/app/components/LoadingSpinner";
@@ -73,7 +74,7 @@ const ParkPage: React.FC<ParkPageClientProps> = ({
   const searchParams = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
-  const visitId = searchParams.get("visit");
+  const visitSlug = Array.isArray(params?.visit) ? params.visit[0] : undefined;
 
   const [park, setPark] = useState<Park | null>(initialPark);
   const [coasters, setCoasters] = useState<RollerCoaster[]>(initialCoasters ?? []);
@@ -151,7 +152,7 @@ const ParkPage: React.FC<ParkPageClientProps> = ({
     else if (parkSlug && parkSlug !== "undefined") {
       document.title = `${String(parkSlug).split("-").map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ")} | Parkrating`;
     } else document.title = "Parkrating";
-  }, [park, parkSlug, visitId]);
+  }, [park, parkSlug, visitSlug]);
 
   useEffect(() => { window.scrollTo(0, 0); }, []);
 
@@ -194,7 +195,7 @@ const ParkPage: React.FC<ParkPageClientProps> = ({
   }, [parkSlug]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const visibleRatings = ratings.filter((r) => isAdminMode || r.published);
-  const selectedRating = visibleRatings.find((r) => r.id.toString() === visitId);
+  const selectedRating = findVisitBySlug(visibleRatings, visitSlug);
   // Without ?visit= everyone opens on the newest published visit, the one the server
   // rendered: admin mode no longer swaps to a draft after loading (drafts are in the
   // visit switcher). A park with only drafts opens on the newest draft for admins.

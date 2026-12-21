@@ -6,6 +6,7 @@ import { motion, Reorder, AnimatePresence } from "framer-motion";
 import { getRatingColor } from "@/app/utils/design";
 import { MarkdownText } from "./MarkdownText";
 import { R2Image } from "./R2Image";
+import { visitPath } from "@/app/lib/visitSlug";
 
 /** Brief coaster facts shown in the peek sheets. */
 interface CoasterInfo {
@@ -43,6 +44,8 @@ interface LaneItem {
   coaster?: CoasterInfo;
   /** A specific visit of the park (the previous visit under the entry); its texts are shown, not the latest. */
   visitId?: number;
+  /** Date of that visit, for the link to its address. */
+  visitDate?: string;
 }
 
 interface Props {
@@ -709,7 +712,7 @@ const ParkRankLane: React.FC<Props> = ({
 
   const peekHref = peekItem?.coaster
     ? (peekItem.slug ? `/coasters/${peekItem.slug}` : null)
-    : (peekItem?.slug ? `/park/${peekItem.slug}${peekItem.visitId != null ? `?visit=${peekItem.visitId}` : ""}` : null);
+    : (peekItem?.slug ? (peekItem.visitDate ? visitPath(peekItem.slug, peekItem.visitDate) : `/park/${peekItem.slug}`) : null);
 
   return (
     <div ref={laneRef} className="relative flex flex-col items-center py-6 w-full">
@@ -860,7 +863,7 @@ const ParkRankLane: React.FC<Props> = ({
                 onPointerDown={(e) => e.stopPropagation()}
                 onClick={(e) => {
                   e.stopPropagation();
-                  openPeek({ id: excludeParkId ?? NEW_PARK_ID, name: entryName, slug: prevVisit.slug, value: prevVisit.value, visitId: prevVisit.visitId });
+                  openPeek({ id: excludeParkId ?? NEW_PARK_ID, name: entryName, slug: prevVisit.slug, value: prevVisit.value, visitId: prevVisit.visitId, visitDate: prevVisit.date ?? undefined });
                 }}
                 title={`Read the ${label} review from the previous visit`}
                 className="group/prev mt-1.5 flex w-full items-center justify-between gap-3 border-t border-blue-300/30 pt-1.5 text-[11px] text-blue-100/80 hover:text-white cursor-pointer"
