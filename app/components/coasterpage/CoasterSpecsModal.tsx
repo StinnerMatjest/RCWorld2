@@ -33,7 +33,7 @@ const TAG_CATEGORIES = {
         isSingleChoice: false
     },
     "Lift & Drop": {
-        tags: ["Double Lift", "Triple Lift", "Quad Chain Lift", "Launched Lift", "Vertical Lift", "Elevator Lift", "Spiral Lift", "Vertical Drop", "Beyond Vertical", "Inverting Drop", "Station Drop", "Drop Track"],
+        tags: ["Double Lift", "Triple Lift", "Quad Lift", "Launched Lift", "Vertical Lift", "Elevator Lift", "Spiral Lift", "Vertical Drop", "Beyond Vertical", "Inverting Drop", "Station Drop", "Drop Track"],
         isSingleChoice: false
     },
     "Model": {
