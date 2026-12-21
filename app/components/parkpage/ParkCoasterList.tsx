@@ -11,6 +11,8 @@ interface Props {
   coasters: RollerCoaster[];
   /** What each coaster was on the visit on screen. Without it every coaster counts as open. */
   states?: Record<number, CoasterVisitState>;
+  /** Year of the visit on screen: coasters that opened in that year may or may not have been open yet (admin sets it). */
+  visitYear?: number;
   /** The states chosen by hand on the visit on screen (admin: shows which rows are overridden). */
   storedStates?: StoredCoasterState[];
   /** Admin: choose a coaster's state on the visit on screen; null goes back to automatic. */
@@ -93,7 +95,7 @@ function buildTiers(coasters: RollerCoaster[]): Tier[] {
  * after `cap` coasters: the next one shows through a fade, and a pill opens
  * the rest (optional coasters live inside the fold, never outside it).
  */
-export default function ParkCoasterList({ coasters, states, storedStates, onStateChange, loading = false, cap = 0, isAdminMode = false, onAdd, onEdit, className = "" }: Props) {
+export default function ParkCoasterList({ coasters, states, visitYear, storedStates, onStateChange, loading = false, cap = 0, isAdminMode = false, onAdd, onEdit, className = "" }: Props) {
   const stateOf = (c: RollerCoaster): CoasterVisitState => states?.[c.id] ?? "open";
   const [showNotOpen, setShowNotOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -161,14 +163,16 @@ export default function ParkCoasterList({ coasters, states, storedStates, onStat
   // The admin's choice for this coaster on this visit: automatic, or one of the states.
   const StatePicker = ({ c }: { c: RollerCoaster }) => {
     const chosen = storedStates?.find((s) => s.coasterId === c.id)?.state ?? "auto";
+    // Opened in the year of the visit: the automatic answer is only a guess, so it is marked.
+    const sameYear = chosen === "auto" && visitYear !== undefined && c.year === visitYear;
     return (
       <select
         value={chosen}
         onChange={(e) => onStateChange?.(c, e.target.value === "auto" ? null : (e.target.value as CoasterVisitState))}
         aria-label={`State of ${c.name} on this visit`}
-        className={`bg-transparent text-[11px] cursor-pointer outline-none ${chosen === "auto" ? "text-slate-600" : "text-amber-400"}`}
+        className={`bg-transparent text-[11px] cursor-pointer outline-none ${chosen !== "auto" ? "text-amber-400" : sameYear ? "text-amber-200/80" : "text-slate-600"}`}
       >
-        <option value="auto" className="bg-slate-900">Auto ({COASTER_STATE_LABELS[stateOf(c)]})</option>
+        <option value="auto" className="bg-slate-900">Auto ({COASTER_STATE_LABELS[stateOf(c)]}{sameYear ? ", opened this year - check" : ""})</option>
         {COASTER_VISIT_STATES.map((s) => <option key={s} value={s} className="bg-slate-900">{COASTER_STATE_LABELS[s]}</option>)}
       </select>
     );

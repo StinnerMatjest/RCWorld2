@@ -450,6 +450,7 @@ const ParkPage: React.FC<ParkPageClientProps> = ({
   const coasterListProps = {
     coasters,
     states: visitStates,
+    visitYear: activeVisit ? Number(String(activeVisit.date).slice(0, 4)) : undefined,
     storedStates: coasterStates.filter((s) => s.visitId === activeVisit?.id),
     onStateChange: changeCoasterState,
     loading: loadingCoasters,
