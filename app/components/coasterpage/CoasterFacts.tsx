@@ -45,6 +45,8 @@ export default function CoasterFacts({ specs: initialSpecs, coasterId, slug, isA
     ...(s.extraTracks ?? []),
   ];
   const dualTrack = tracks.length > 1;
+  // Tagged dual track, but the second track's numbers have not been entered yet.
+  const missingTrack = isAdminMode && !dualTrack && (s.classification || "").split("|").some((t) => t.trim() === "Dual Track");
 
   const kind = [s.type, ...(s.classification || "").split("|").map((t) => t.trim()).filter(Boolean)].filter(Boolean).join(" · ");
   const empty = main.length === 0 && extra.length === 0 && !kind && !dualTrack;
@@ -57,6 +59,10 @@ export default function CoasterFacts({ specs: initialSpecs, coasterId, slug, isA
           <button onClick={() => setOpen(true)} className="text-xs font-semibold text-slate-500 hover:text-white transition-colors cursor-pointer">Edit</button>
         )}
       </div>
+
+      {missingTrack && (
+        <p className="mb-3 text-xs text-amber-300/90">This coaster is tagged Dual Track, but only one track has numbers. Click Edit to add the second track.</p>
+      )}
 
       {empty ? (
         <p className="text-sm text-slate-500">{isAdminMode ? "No specs yet. Click Edit to add them." : "Specs coming soon."}</p>

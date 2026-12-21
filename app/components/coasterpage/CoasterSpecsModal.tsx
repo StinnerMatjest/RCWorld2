@@ -262,7 +262,11 @@ const CoasterSpecsModal: React.FC<CoasterSpecsModalProps> = ({
                                                     <button
                                                         key={tag}
                                                         type="button"
-                                                        onClick={() => toggleTag(tag, categoryName)}
+                                                        onClick={() => {
+                                                            toggleTag(tag, categoryName);
+                                                            // Picking the Dual Track tag opens the fields for the second track.
+                                                            if (tag === "Dual Track" && !isSelected && extraTracks.length === 0) setExtraTracks([{ ...EMPTY_TRACK }]);
+                                                        }}
                                                         disabled={isDisabled}
                                                         className={`px-3 py-1.5 rounded-full text-[11px] font-bold transition-all border ${isDisabled
                                                             ? " bg-gray-800 border-gray-800 text-gray-600 cursor-not-allowed opacity-60"
