@@ -131,6 +131,8 @@ export function GuessRow({
           ) : (
             <span className="block" title={guess.coaster.name}>{guess.coaster.name}</span>
           )}
+          {/* Several coasters share a name (Rutschebanen...): the park tells them apart */}
+          <span className="block text-xs font-medium text-slate-500 leading-tight mt-0.5">{guess.coaster.park}</span>
         </div>
       </td>
 

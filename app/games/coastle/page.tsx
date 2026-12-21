@@ -385,8 +385,13 @@ export default function CoastlePage() {
     if (!input.trim() || !allCoasters.length) return;
 
     const q = input.trim().toLowerCase();
-    const exact =
-      allCoasters.find((c) => c.name.toLowerCase() === q) ?? suggestions[0];
+    const sameName = allCoasters.filter((c) => c.name.toLowerCase() === q);
+    if (sameName.length > 1) {
+      // Rutschebanen exists in several parks: let the player pick the right one.
+      showToast("Several coasters share that name - pick one from the list");
+      return;
+    }
+    const exact = sameName[0] ?? suggestions[0];
 
     if (!exact) {
       showToast("Coaster not found in your ratings");
@@ -718,6 +723,7 @@ export default function CoastlePage() {
                 </span>
                 <span className="font-bold truncate max-w-[250px]">
                   {g.coaster.name}
+                  <span className="font-medium text-slate-500"> · {g.coaster.park}</span>
                 </span>
               </div>
             ))}
@@ -728,7 +734,7 @@ export default function CoastlePage() {
       {/* fold-out overlay for how-to / stats */}
       {activeTab !== "play" && (
         <div
-          className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-start sm:items-center justify-center overflow-y-auto px-4 py-10"
+          className="fixed inset-0 z-50 bg-slate-950/85 flex items-start sm:items-center justify-center overflow-y-auto px-4 py-10"
           onClick={() => setActiveTab("play")}
         >
           <div className="relative w-full max-w-xl" onClick={(e) => e.stopPropagation()}>
