@@ -523,7 +523,7 @@ export default function ConnectionsGame({ initialGroups, persistKey, onNextBoard
       {/* fold-out overlay for how-to / stats */}
       {activeTab !== "play" && (
         <div
-          className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-start sm:items-center justify-center overflow-y-auto px-4 py-10"
+          className="fixed inset-0 z-50 bg-slate-950/85 flex items-start sm:items-center justify-center overflow-y-auto px-4 py-10"
           onClick={() => setActiveTab("play")}
         >
           <div className="relative w-full max-w-xl" onClick={(e) => e.stopPropagation()}>

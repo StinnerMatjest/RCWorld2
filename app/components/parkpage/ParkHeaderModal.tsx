@@ -797,7 +797,7 @@ const ParkHeaderModal: React.FC<ParkHeaderModalProps> = ({
   );
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-start md:items-center justify-center bg-black/80 backdrop-blur-sm pt-3 md:pt-0 md:p-4">
+    <div className="fixed inset-0 z-[100] flex items-start md:items-center justify-center bg-black/90 pt-3 md:pt-0 md:p-4">
       <div className="bg-slate-900 rounded-2xl w-full max-w-7xl h-[97dvh] md:h-[92vh] flex flex-col overflow-hidden shadow-2xl border border-slate-700">
 
         {/* Top bar */}

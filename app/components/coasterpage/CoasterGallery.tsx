@@ -597,7 +597,7 @@ const CoasterGallery: React.FC<CoasterGalleryProps> = ({ coasterId, coasterName,
             {selected && (
                 <div
                     ref={modalContainerRef}
-                    className="fixed inset-0 z-[2000] bg-black/95 backdrop-blur-sm flex items-center justify-center"
+                    className="fixed inset-0 z-[2000] bg-black/95 flex items-center justify-center"
                     onClick={() => {
                         if (!swipe.didDrag()) {
                             if (document.fullscreenElement) document.exitFullscreen();

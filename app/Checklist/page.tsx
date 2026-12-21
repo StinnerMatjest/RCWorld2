@@ -449,7 +449,7 @@ const showBeginOverlay = !visitStart && !visitFinished;
       {/* Begin visit overlay */}
       <AnimatePresence>
         {showBeginOverlay && (
-          <motion.div className="fixed inset-0 z-30 flex items-center justify-center bg-slate-950/90 backdrop-blur-md" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+          <motion.div className="fixed inset-0 z-30 flex items-center justify-center bg-slate-950/95" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
             <motion.div initial={{ scale: 0.7, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.9, opacity: 0 }} transition={{ type: "spring", stiffness: 140, damping: 14 }} className="relative mx-4 max-w-md rounded-3xl bg-gradient-to-br from-emerald-400 via-sky-500 to-indigo-500 p-[2px]">
               <div className="relative overflow-hidden rounded-3xl bg-slate-950 px-6 py-8 text-center">
                 <div className="mb-2 text-5xl">⏱️</div>
@@ -467,7 +467,7 @@ const showBeginOverlay = !visitStart && !visitFinished;
       {/* Celebration overlay */}
       <AnimatePresence>
         {showCelebration && (
-          <motion.div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/90 backdrop-blur-md" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+          <motion.div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/95" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
             <motion.div initial={{ scale: 0.7, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.9, opacity: 0 }} transition={{ type: "spring", stiffness: 140, damping: 14 }} className="relative mx-4 max-w-md rounded-3xl bg-gradient-to-br from-emerald-400 via-sky-500 to-indigo-500 p-[2px]">
               <div className="relative overflow-hidden rounded-3xl bg-slate-950 px-6 py-8 text-center">
                 <div className="pointer-events-none absolute inset-0">

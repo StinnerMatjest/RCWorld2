@@ -229,7 +229,7 @@ export function ResultModal({
   const isWon = gameState === "won";
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-3 backdrop-blur-md">
+    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 p-3">
       <div
         className={`relative w-full max-w-md overflow-hidden rounded-3xl p-1 shadow-2xl ${
           isWon

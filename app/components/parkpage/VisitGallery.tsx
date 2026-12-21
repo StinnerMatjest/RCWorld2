@@ -616,7 +616,7 @@ const VisitGallery: React.FC<GalleryProps> = ({ visitId, parkName, initialImages
       {renderViewer && selected && (
         <div
           ref={modalContainerRef}
-          className="fixed inset-0 z-50 bg-black/95 backdrop-blur-sm flex items-center justify-center"
+          className="fixed inset-0 z-50 bg-black/95 flex items-center justify-center"
           onMouseDown={(e) => { mouseDownTarget.current = e.target; }}
           onClick={() => {
             if ((mouseDownTarget.current as Element)?.closest('#desc-editor-container')) {

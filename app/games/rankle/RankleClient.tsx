@@ -1522,7 +1522,7 @@ export default function RankleClient() {
       {/* help fold-out */}
       {showHelp && (
         <div
-          className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-start sm:items-center justify-center overflow-y-auto px-4 py-10"
+          className="fixed inset-0 z-50 bg-slate-950/85 flex items-start sm:items-center justify-center overflow-y-auto px-4 py-10"
           onClick={() => setShowHelp(false)}
         >
           <div className="relative w-full max-w-xl" onClick={(e) => e.stopPropagation()}>
@@ -1563,7 +1563,7 @@ export default function RankleClient() {
 
       {/* finished but modal dismissed: quiet summary with a way back in */}
       {phase === "end" && !showResult && started && (
-        <div className="fixed inset-0 z-40 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center px-4">
+        <div className="fixed inset-0 z-40 bg-slate-950/85 flex items-center justify-center px-4">
           <div className="bg-slate-800 border border-slate-700 rounded-2xl px-8 py-7 text-center shadow-2xl max-w-[90vw]">
             <div className="text-3xl font-black text-slate-100">
               {bank <= 0 ? "💥 BUST" : `🏁 ${Math.max(0, bank)}`}

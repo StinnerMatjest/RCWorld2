@@ -112,7 +112,7 @@ export default function CoasterHeaderModal({ coasterId, coasterName, gallery, cu
   );
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-start md:items-center justify-center bg-black/80 backdrop-blur-sm pt-3 md:pt-0 md:p-4" onClick={onClose}>
+    <div className="fixed inset-0 z-[100] flex items-start md:items-center justify-center bg-black/90 pt-3 md:pt-0 md:p-4" onClick={onClose}>
       <div className="bg-slate-900 rounded-2xl w-full max-w-6xl h-[97dvh] md:h-[92vh] flex flex-col overflow-hidden shadow-2xl border border-slate-700" onClick={(e) => e.stopPropagation()}>
         {/* Top bar */}
         <div className="flex items-center gap-3 px-4 h-14 border-b border-slate-800 flex-shrink-0">

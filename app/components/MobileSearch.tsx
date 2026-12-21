@@ -48,7 +48,7 @@ export default function MobileSearch({ open, onClose }: { open: boolean; onClose
 
   return createPortal(
     <div className="fixed inset-0 z-[10000] md:hidden" role="dialog" aria-label="Search">
-      <button type="button" aria-label="Close search" onClick={onClose} className="absolute inset-0 bg-[#0f172a]/80 backdrop-blur-sm cursor-default" />
+      <button type="button" aria-label="Close search" onClick={onClose} className="absolute inset-0 bg-[#0f172a]/95 cursor-default" />
       <div className="relative bg-[#0f172a] border-b border-slate-800 shadow-[0_24px_60px_rgba(0,0,0,.5)]">
         <div className="flex items-center gap-3 px-4 pt-3 pb-3">
           <label className="flex-1 flex items-center gap-2 h-11 px-3 rounded-xl bg-slate-900 border border-slate-700 focus-within:border-brand transition-colors">
