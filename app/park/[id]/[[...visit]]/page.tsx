@@ -1,7 +1,7 @@
 // One page for /park/liseberg and /park/liseberg/2026-04-25 (the optional
 // [[...visit]] segment holds the visit's slug, see app/lib/visitSlug.ts), so
 // switching visits keeps the page mounted.
-import { permanentRedirect, redirect, notFound } from "next/navigation";
+import { permanentRedirect, notFound } from "next/navigation";
 import ParkPageClient from "../ParkPageClient";
 import { LEGACY_PARK_SLUGS } from "@/app/lib/slug";
 import { findVisitBySlug, visitSlugOf } from "@/app/lib/visitSlug";
@@ -247,9 +247,9 @@ export default async function Page({ params, searchParams }: PageProps) {
     permanentRedirect(`/park/${data.slug}/${visitSlugOf(legacyVisit, ratings)}${rest ? `?${rest}` : ""}`);
   }
 
-  // A visit address that names no published visit falls back to the park page.
+  // A visit address that names no published visit does not exist.
   const requestedVisit = visitSlug ? findVisitBySlug(ratings, visitSlug) : undefined;
-  if (visitSlug && !requestedVisit) redirect(`/park/${data.slug}`);
+  if (visitSlug && !requestedVisit) notFound();
   const activeRatingId = requestedVisit?.id ?? ratings[0]?.id ?? null;
   const [texts, galleryImages] = activeRatingId
     ? await Promise.all([getParkTexts(data.id, activeRatingId), getVisitGallery(activeRatingId)])
