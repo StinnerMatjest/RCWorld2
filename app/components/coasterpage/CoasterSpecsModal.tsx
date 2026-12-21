@@ -124,6 +124,12 @@ const CoasterSpecsModal: React.FC<CoasterSpecsModalProps> = ({
         setExtraTracks(extraTracks.map((t, i) => (i === index ? { ...t, [name]: finalValue } : t)));
     };
 
+    // Dual tracks are often twins: start a track from the first track's numbers and change what differs.
+    const copyFirstTrack = (index: number) => {
+        const first = Object.fromEntries(TRACK_FIELDS.map((f) => [f.name, formData[f.name] ?? null]));
+        setExtraTracks(extraTracks.map((t, i) => (i === index ? { ...t, ...first } : t)));
+    };
+
     const toggleTag = useCallback((tag: string, categoryKey: string) => {
         const category = TAG_CATEGORIES[categoryKey as keyof typeof TAG_CATEGORIES];
 
@@ -326,10 +332,17 @@ const CoasterSpecsModal: React.FC<CoasterSpecsModalProps> = ({
 
                         {extraTracks.map((track, index) => (
                             <div key={index} className="mt-8 border-t border-gray-800 pt-6">
-                                <div className="flex items-end justify-between gap-4 mb-4">
+                                <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2 mb-4">
                                     <div className="flex-1 max-w-xs">
                                         <Input label={`Track ${index + 2} name`} name="name" value={track.name} onChange={(e: React.ChangeEvent<HTMLInputElement>) => changeExtraTrack(index, e)} type="text" placeholder="Fear" />
                                     </div>
+                                    <button
+                                        type="button"
+                                        onClick={() => copyFirstTrack(index)}
+                                        className="text-[10px] font-black text-blue-400 hover:text-blue-300 uppercase tracking-widest pb-3 cursor-pointer"
+                                    >
+                                        Copy track 1
+                                    </button>
                                     <button
                                         type="button"
                                         onClick={() => setExtraTracks(extraTracks.filter((_, i) => i !== index))}
