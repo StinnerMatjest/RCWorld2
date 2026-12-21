@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { pool } from "@/app/lib/db";
 import { ensureTieRankColumn } from "@/app/lib/tiebreakStore";
+import { ensureTrackColumns, specsFromRow } from "@/app/lib/coasterTracks";
 
 
 export async function GET(
@@ -49,7 +50,9 @@ export async function GET(
           rs.vertical_angle,
           rs.gforce,
           rs.duration_sec AS duration,
-          rs.notes
+          rs.notes,
+          rs.track_name,
+          rs.extra_tracks
         FROM rollercoasters rc
         JOIN parks p ON rc.park_id = p.id
         LEFT JOIN manufacturers m ON rc.manufacturer_id = m.id
@@ -87,7 +90,9 @@ export async function GET(
           rs.vertical_angle,
           rs.gforce,
           rs.duration_sec AS duration,
-          rs.notes
+          rs.notes,
+          rs.track_name,
+          rs.extra_tracks
         FROM rollercoasters rc
         JOIN parks p ON rc.park_id = p.id
         LEFT JOIN manufacturers m ON rc.manufacturer_id = m.id
@@ -98,6 +103,7 @@ export async function GET(
     }
 
     await ensureTieRankColumn();
+    await ensureTrackColumns();
     const coasterResult = await pool.query(coasterQuery, values);
     const row = coasterResult.rows[0];
 
@@ -141,19 +147,7 @@ export async function GET(
         category: h.category,
         severity: h.severity,
       })),
-      specs: {
-        type: row.type,
-        classification: row.classification,
-        length: row.length,
-        height: row.height,
-        drop: row.drop,
-        speed: row.speed,
-        inversions: row.inversions,
-        verticalAngle: row.vertical_angle,
-        gforce: row.gforce,
-        duration: row.duration,
-        notes: row.notes,
-      },
+      specs: specsFromRow(row),
     };
 
     return NextResponse.json({ coaster });

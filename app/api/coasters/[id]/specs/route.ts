@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { revalidateContent } from "@/app/lib/revalidate";
 import { pool } from "@/app/lib/db";
 import { diffFields, describeDiff, getCoasterContext, logChange } from "@/app/lib/changelog";
+import { cleanExtraTracks, ensureTrackColumns, specsFromRow } from "@/app/lib/coasterTracks";
 
 
 export async function POST(
@@ -33,8 +34,12 @@ export async function POST(
             duration,
             type,
             classification,
-            notes
+            notes,
+            trackName
         } = body;
+        const extraTracks = cleanExtraTracks(body.extraTracks);
+
+        await ensureTrackColumns();
 
         const oldResult = await pool.query(
             `SELECT * FROM rollercoasterspecs WHERE coaster_id = $1`,
@@ -45,9 +50,10 @@ export async function POST(
         const query = `
             INSERT INTO rollercoasterspecs (
                 coaster_id, length, height, drop, speed, inversions, 
-                vertical_angle, gforce, duration_sec, type, classification, notes
+                vertical_angle, gforce, duration_sec, type, classification, notes,
+                track_name, extra_tracks
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::jsonb)
             ON CONFLICT (coaster_id) 
             DO UPDATE SET
                 length = EXCLUDED.length,
@@ -60,7 +66,9 @@ export async function POST(
                 duration_sec = EXCLUDED.duration_sec,
                 type = EXCLUDED.type,
                 classification = EXCLUDED.classification,
-                notes = EXCLUDED.notes
+                notes = EXCLUDED.notes,
+                track_name = EXCLUDED.track_name,
+                extra_tracks = EXCLUDED.extra_tracks
             RETURNING *;
         `;
 
@@ -76,13 +84,17 @@ export async function POST(
             toInt(duration),
             type || null,
             classification || null,
-            notes || null
+            notes || null,
+            typeof trackName === "string" && trackName.trim() ? trackName.trim() : null,
+            JSON.stringify(extraTracks)
         ];
 
         const result = await pool.query(query, values);
 
         const newRow = result.rows[0];
-        const diff = diffFields(oldRow ?? {}, {
+        // extra_tracks is JSON: compare it as text on both sides.
+        const oldForDiff = oldRow ? { ...oldRow, extra_tracks: JSON.stringify(oldRow.extra_tracks ?? []) } : {};
+        const diff = diffFields(oldForDiff, {
             length: newRow.length,
             height: newRow.height,
             drop: newRow.drop,
@@ -94,7 +106,9 @@ export async function POST(
             type: newRow.type,
             classification: newRow.classification,
             notes: newRow.notes,
-        }, { verticalAngle: "vertical_angle", duration: "duration_sec" });
+            trackName: newRow.track_name,
+            extraTracks: JSON.stringify(newRow.extra_tracks ?? []),
+        }, { verticalAngle: "vertical_angle", duration: "duration_sec", trackName: "track_name", extraTracks: "extra_tracks" });
 
         if (Object.keys(diff).length > 0) {
             const ctx = await getCoasterContext(coasterId);
@@ -109,7 +123,7 @@ export async function POST(
             });
         }
 
-        return NextResponse.json({ specs: result.rows[0], success: true });
+        return NextResponse.json({ specs: specsFromRow(newRow), success: true });
 
     } catch (error: any) {
         console.error("Database Error:", error.message); 

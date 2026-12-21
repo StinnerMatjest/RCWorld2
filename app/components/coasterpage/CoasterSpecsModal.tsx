@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useCallback } from "react";
-import type { RollerCoasterSpecs } from "@/app/types";
+import type { CoasterTrackSpecs, RollerCoasterSpecs } from "@/app/types";
 
 interface CoasterSpecsModalProps {
     isOpen: boolean;
@@ -52,6 +52,23 @@ const TAG_CATEGORIES = {
 
 const MATERIAL_OPTIONS = ["Steel", "Wood", "Hybrid"];
 
+const EMPTY_TRACK: CoasterTrackSpecs = {
+    name: null, length: null, height: null, drop: null, speed: null,
+    inversions: null, verticalAngle: null, gforce: null, duration: null,
+};
+
+/** The number fields of one track, in the order the form shows them. */
+const TRACK_FIELDS: { label: string; name: keyof Omit<CoasterTrackSpecs, "name"> }[] = [
+    { label: "Length (ft)", name: "length" },
+    { label: "Height (ft)", name: "height" },
+    { label: "Drop (ft)", name: "drop" },
+    { label: "Speed (mph)", name: "speed" },
+    { label: "Inversions", name: "inversions" },
+    { label: "Angle (°)", name: "verticalAngle" },
+    { label: "G-Force", name: "gforce" },
+    { label: "Duration (s)", name: "duration" },
+];
+
 const CoasterSpecsModal: React.FC<CoasterSpecsModalProps> = ({
     isOpen,
     onClose,
@@ -96,6 +113,15 @@ const CoasterSpecsModal: React.FC<CoasterSpecsModalProps> = ({
             finalValue = value === "" ? null : parseFloat(value);
         }
         setFormData((prev) => ({ ...prev, [name]: finalValue }));
+    };
+
+    // Dual track: the other tracks after the first. The first track is the form's own numbers.
+    const extraTracks = formData.extraTracks ?? [];
+    const setExtraTracks = (next: CoasterTrackSpecs[]) => setFormData((prev) => ({ ...prev, extraTracks: next }));
+    const changeExtraTrack = (index: number, e: React.ChangeEvent<HTMLInputElement>) => {
+        const { name, value, type } = e.target;
+        const finalValue = type === "number" ? (value === "" ? null : parseFloat(value)) : value;
+        setExtraTracks(extraTracks.map((t, i) => (i === index ? { ...t, [name]: finalValue } : t)));
     };
 
     const toggleTag = useCallback((tag: string, categoryKey: string) => {
@@ -255,6 +281,13 @@ const CoasterSpecsModal: React.FC<CoasterSpecsModalProps> = ({
                             </div>
                         </div>
 
+                        {/* DUAL TRACK: names for the tracks; the numbers of the others follow below */}
+                        {extraTracks.length > 0 && (
+                            <div className="mb-6">
+                                <Input label="Track 1 name" name="trackName" value={formData.trackName} onChange={handleChange} type="text" placeholder="Force" />
+                            </div>
+                        )}
+
                         {/* INPUT FIELDS */}
                         <div className="grid grid-cols-2 sm:grid-cols-4 gap-6">
                             <div className="flex flex-col">
@@ -286,6 +319,37 @@ const CoasterSpecsModal: React.FC<CoasterSpecsModalProps> = ({
                             <Input label="G-Force" name="gforce" value={formData.gforce} onChange={handleChange} />
                             <Input label="Duration (s)" name="duration" value={formData.duration} onChange={handleChange} />
                         </div>
+
+                        {extraTracks.map((track, index) => (
+                            <div key={index} className="mt-8 border-t border-gray-800 pt-6">
+                                <div className="flex items-end justify-between gap-4 mb-4">
+                                    <div className="flex-1 max-w-xs">
+                                        <Input label={`Track ${index + 2} name`} name="name" value={track.name} onChange={(e: React.ChangeEvent<HTMLInputElement>) => changeExtraTrack(index, e)} type="text" placeholder="Fear" />
+                                    </div>
+                                    <button
+                                        type="button"
+                                        onClick={() => setExtraTracks(extraTracks.filter((_, i) => i !== index))}
+                                        className="text-[10px] font-black text-gray-500 hover:text-red-400 uppercase tracking-widest pb-3 cursor-pointer"
+                                    >
+                                        Remove track
+                                    </button>
+                                </div>
+                                <div className="grid grid-cols-2 sm:grid-cols-4 gap-6">
+                                    {TRACK_FIELDS.map((f) => (
+                                        <Input key={f.name} label={f.label} name={f.name} value={track[f.name]} onChange={(e: React.ChangeEvent<HTMLInputElement>) => changeExtraTrack(index, e)} />
+                                    ))}
+                                </div>
+                            </div>
+                        ))}
+                        {extraTracks.length < 3 && (
+                            <button
+                                type="button"
+                                onClick={() => setExtraTracks([...extraTracks, { ...EMPTY_TRACK }])}
+                                className="mt-6 text-[10px] font-black text-blue-400 hover:text-blue-300 uppercase tracking-widest cursor-pointer"
+                            >
+                                {extraTracks.length === 0 ? "+ Dual track (add a second track)" : "+ Add another track"}
+                            </button>
+                        )}
 
                         <div className="mt-8">
                             <label className="block text-[10px] font-black text-gray-400 uppercase tracking-widest mb-2 ml-1">Notes</label>
@@ -321,12 +385,13 @@ const CoasterSpecsModal: React.FC<CoasterSpecsModalProps> = ({
     );
 };
 
-const Input = ({ label, name, value, onChange, type = "number", step = "0.1" }: any) => (
+const Input = ({ label, name, value, onChange, type = "number", step = "0.1", placeholder }: any) => (
     <div className="flex flex-col">
         <label className="block text-[10px] font-black text-gray-400 uppercase tracking-widest mb-2 ml-1">{label}</label>
         <input
             type={type}
             step={step}
+            placeholder={placeholder}
             name={name}
             value={value ?? ""}
             onChange={onChange}

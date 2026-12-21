@@ -119,6 +119,19 @@ export interface RollerCoaster {
   highlights?: RollerCoasterHighlights[] | null;
 }
 
+/** The numbers of one track of a dual track coaster (the first track is the coaster's own specs). */
+export interface CoasterTrackSpecs {
+  name: string | null;
+  length: number | null;
+  height: number | null;
+  drop: number | null;
+  speed: number | null;
+  inversions: number | null;
+  verticalAngle: number | null;
+  gforce: number | null;
+  duration: number | null;
+}
+
 export interface RollerCoasterSpecs {
   type: string | null;
   classification: string | null;
@@ -131,6 +144,9 @@ export interface RollerCoasterSpecs {
   gforce: number | null;
   duration: number | null;
   notes: string | null;
+  /** Dual track: the name of the first track ("Force") and the other tracks, in order. */
+  trackName?: string | null;
+  extraTracks?: CoasterTrackSpecs[];
 }
 
 export interface RollerCoasterHighlights {

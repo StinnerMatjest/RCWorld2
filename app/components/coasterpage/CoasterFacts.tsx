@@ -3,7 +3,8 @@
 import dynamic from "next/dynamic";
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
-import type { RollerCoasterSpecs } from "@/app/types";
+import type { CoasterTrackSpecs, RollerCoasterSpecs } from "@/app/types";
+import CoasterTrackComparison from "./CoasterTrackComparison";
 const CoasterSpecsModal = dynamic(() => import("./CoasterSpecsModal"), { ssr: false });
 
 interface Props {
@@ -38,8 +39,15 @@ export default function CoasterFacts({ specs: initialSpecs, coasterId, slug, isA
   if (s.verticalAngle) extra.push({ label: "Steepest drop", value: `${fmt(s.verticalAngle)}°` });
   if (scale && scale !== "Unknown") extra.push({ label: "Scale", value: scale });
 
+  // Dual track: the first track is the coaster's own numbers, the others come after it.
+  const tracks: CoasterTrackSpecs[] = [
+    { name: s.trackName ?? null, length: s.length, height: s.height, drop: s.drop, speed: s.speed, inversions: s.inversions, verticalAngle: s.verticalAngle, gforce: s.gforce, duration: s.duration },
+    ...(s.extraTracks ?? []),
+  ];
+  const dualTrack = tracks.length > 1;
+
   const kind = [s.type, ...(s.classification || "").split("|").map((t) => t.trim()).filter(Boolean)].filter(Boolean).join(" · ");
-  const empty = main.length === 0 && extra.length === 0 && !kind;
+  const empty = main.length === 0 && extra.length === 0 && !kind && !dualTrack;
 
   return (
     <section>
@@ -54,21 +62,25 @@ export default function CoasterFacts({ specs: initialSpecs, coasterId, slug, isA
         <p className="text-sm text-slate-500">{isAdminMode ? "No specs yet. Click Edit to add them." : "Specs coming soon."}</p>
       ) : (
         <>
-          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-2 gap-x-6 gap-y-5">
-            {main.map((f) => (
-              <div key={f.label} className="min-w-0">
-                <div className="flex items-baseline gap-1">
-                  <span className="text-2xl md:text-3xl font-black text-white tabular-nums leading-none">{f.value}</span>
-                  {f.unit && <span className="text-xs text-slate-400">{f.unit}</span>}
+          {dualTrack ? (
+            <CoasterTrackComparison tracks={tracks} showAll={showAll} />
+          ) : (
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-2 gap-x-6 gap-y-5">
+              {main.map((f) => (
+                <div key={f.label} className="min-w-0">
+                  <div className="flex items-baseline gap-1">
+                    <span className="text-2xl md:text-3xl font-black text-white tabular-nums leading-none">{f.value}</span>
+                    {f.unit && <span className="text-xs text-slate-400">{f.unit}</span>}
+                  </div>
+                  <div className="mt-1 text-xs text-slate-400 uppercase tracking-wider">{f.label}</div>
                 </div>
-                <div className="mt-1 text-xs text-slate-400 uppercase tracking-wider">{f.label}</div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
 
           {kind && showAll && <p className="mt-4 text-sm text-slate-400 leading-relaxed">{kind}</p>}
 
-          {(extra.length > 0 || s.notes || kind) && (
+          {(extra.length > 0 || s.notes || kind || dualTrack) && (
             <>
               <button
                 type="button"
@@ -80,7 +92,8 @@ export default function CoasterFacts({ specs: initialSpecs, coasterId, slug, isA
               {showAll && (
                 <div className="mt-3 divide-y divide-slate-800 border-t border-slate-800 space-y-3">
                   <dl className="divide-y divide-slate-800">
-                    {extra.map((e) => (
+                    {/* A dual track coaster's other figures are in its comparison table above. */}
+                    {(dualTrack ? extra.filter((e) => e.label === "Scale") : extra).map((e) => (
                       <div key={e.label} className="flex items-baseline justify-between gap-4 py-2 text-sm">
                         <dt className="text-slate-400">{e.label}</dt>
                         <dd className="text-slate-200 font-medium tabular-nums">{e.value}</dd>
