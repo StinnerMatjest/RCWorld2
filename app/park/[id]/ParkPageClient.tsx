@@ -2,7 +2,7 @@
 
 import dynamic from "next/dynamic";
 import React, { useEffect, useState, useRef, useMemo } from "react";
-import { useParams, useSearchParams, useRouter, usePathname } from "next/navigation";
+import { useParams, useRouter, usePathname } from "next/navigation";
 import Link from "next/link";
 import { SectionBody, mediaCaptions } from "@/app/components/parkpage/SectionBody";
 import MainPageButton from "@/app/components/buttons/MainPageButton";
@@ -71,7 +71,6 @@ const ParkPage: React.FC<ParkPageClientProps> = ({
 }) => {
   const params = useParams();
   const parkSlug = String(params?.id ?? initialId);
-  const searchParams = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
   const visitSlug = Array.isArray(params?.visit) ? params.visit[0] : undefined;
