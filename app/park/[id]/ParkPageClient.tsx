@@ -19,6 +19,7 @@ import type { Park, Visit, RatingWarningType, RollerCoaster } from "@/app/types"
 import type { ParkRanks } from "@/app/utils/parkRanks";
 import { useVisitRanks } from "@/app/hooks/useVisitRanks";
 import { findVisitBySlug } from "@/app/lib/visitSlug";
+import { resolveCoasterStates, type CoasterVisitState, type StoredCoasterState } from "@/app/utils/coasterVisitState";
 import { useAdminMode } from "@/app/context/AdminModeContext";
 import { isFramingPreview } from "@/app/lib/framingPreview";
 import LoadingSpinner from "@/app/components/LoadingSpinner";
@@ -31,6 +32,8 @@ type ParkPageClientProps = {
   initialPark?: Park | null;
   initialRatings?: Visit[];
   initialCoasters?: RollerCoaster[];
+  /** The coaster states chosen per visit; undefined = server fetch failed, fetch client-side. */
+  initialCoasterStates?: StoredCoasterState[];
   initialRanks?: ParkRanks | null;
   initialExplanations?: Record<string, string>;
   initialSectionImages?: Record<string, string>;
@@ -61,6 +64,7 @@ const ParkPage: React.FC<ParkPageClientProps> = ({
   initialPark = null,
   initialRatings = [],
   initialCoasters,
+  initialCoasterStates,
   initialRanks = null,
   initialExplanations = {},
   initialSectionImages = {},
@@ -78,6 +82,7 @@ const ParkPage: React.FC<ParkPageClientProps> = ({
   const [park, setPark] = useState<Park | null>(initialPark);
   const [coasters, setCoasters] = useState<RollerCoaster[]>(initialCoasters ?? []);
   const [ratings, setRatings] = useState<Visit[]>(initialRatings);
+  const [coasterStates, setCoasterStates] = useState<StoredCoasterState[]>(initialCoasterStates ?? []);
   const [galleryImages, setGalleryImages] = useState<VisitGalleryImage[]>(initialGalleryImages ?? []);
   const galleryCaptions = useMemo(() => mediaCaptions(galleryImages), [galleryImages]);
   const [loadingCoasters, setLoadingCoasters] = useState(initialCoasters === undefined);
@@ -192,6 +197,15 @@ const ParkPage: React.FC<ParkPageClientProps> = ({
       }
     })();
   }, [parkSlug]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // The server's seed failed: fetch the coaster states here.
+  useEffect(() => {
+    if (initialCoasterStates !== undefined || !park?.id) return;
+    fetch(`/api/park/${park.id}/coaster-states`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => { if (Array.isArray(data?.states)) setCoasterStates(data.states); })
+      .catch(() => {});
+  }, [park?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const visibleRatings = ratings.filter((r) => isAdminMode || r.published);
   const selectedRating = findVisitBySlug(visibleRatings, visitSlug);
@@ -407,8 +421,37 @@ const ParkPage: React.FC<ParkPageClientProps> = ({
     <section className="py-10 text-center text-slate-500">No published visit yet.</section>
   );
 
+  // Which coasters were open, not yet open or defunct on the visit on screen.
+  const visitStates = useMemo(
+    () => resolveCoasterStates(coasters, activeVisit, ratings, coasterStates),
+    [coasters, activeVisit, ratings, coasterStates],
+  );
+
+  // Admin: set (or with null, clear) a coaster's state on the visit on screen.
+  const changeCoasterState = async (coaster: RollerCoaster, state: CoasterVisitState | null) => {
+    if (!park?.id || !activeVisit) return;
+    const visitId = activeVisit.id;
+    const before = coasterStates;
+    const others = coasterStates.filter((s) => !(s.visitId === visitId && s.coasterId === coaster.id));
+    setCoasterStates(state ? [...others, { visitId, coasterId: coaster.id, state }] : others);
+    try {
+      const res = await fetch(`/api/park/${park.id}/coaster-states`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ visitId, coasterId: coaster.id, state }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    } catch (error) {
+      console.error("Could not save the coaster state:", error);
+      setCoasterStates(before);
+    }
+  };
+
   const coasterListProps = {
     coasters,
+    states: visitStates,
+    storedStates: coasterStates.filter((s) => s.visitId === activeVisit?.id),
+    onStateChange: changeCoasterState,
     loading: loadingCoasters,
     isAdminMode,
     onAdd: () => { setEditingCoaster(undefined); setShowCoasterModal(true); },

@@ -5,9 +5,16 @@ import Link from "next/link";
 import type { RollerCoaster } from "@/app/types";
 import { RATING_TIERS, getRatingColor } from "@/app/utils/design";
 import { formatScore } from "@/app/utils/parkRanks";
+import { COASTER_STATE_LABELS, COASTER_VISIT_STATES, type CoasterVisitState, type StoredCoasterState } from "@/app/utils/coasterVisitState";
 
 interface Props {
   coasters: RollerCoaster[];
+  /** What each coaster was on the visit on screen. Without it every coaster counts as open. */
+  states?: Record<number, CoasterVisitState>;
+  /** The states chosen by hand on the visit on screen (admin: shows which rows are overridden). */
+  storedStates?: StoredCoasterState[];
+  /** Admin: choose a coaster's state on the visit on screen; null goes back to automatic. */
+  onStateChange?: (coaster: RollerCoaster, state: CoasterVisitState | null) => void;
   loading?: boolean;
   /** Phones: rows beyond this many fold under a fade with a "Show all" button. 0 = no cap. */
   cap?: number;
@@ -23,7 +30,8 @@ const isOptional = (c: RollerCoaster) => /junior|kiddie/i.test(c.scale || "");
 const isFamily = (c: RollerCoaster) => /family/i.test(c.scale || "");
 const tieRank = (c: RollerCoaster) => { const t = c.tieRank ?? (c as { tie_rank?: number }).tie_rank; return t == null ? Number.POSITIVE_INFINITY : Number(t); };
 
-type Tier = { label: string; hex: string; items: RollerCoaster[]; muted?: boolean };
+/** `gone`: coasters that were defunct or not yet open on this visit, shown faded. */
+type Tier = { label: string; hex: string; items: RollerCoaster[]; muted?: boolean; gone?: boolean };
 
 /** Group the park's coasters by the rating palette's tiers, best first. */
 function buildTiers(coasters: RollerCoaster[]): Tier[] {
@@ -85,12 +93,30 @@ function buildTiers(coasters: RollerCoaster[]): Tier[] {
  * after `cap` coasters: the next one shows through a fade, and a pill opens
  * the rest (optional coasters live inside the fold, never outside it).
  */
-export default function ParkCoasterList({ coasters, loading = false, cap = 0, isAdminMode = false, onAdd, onEdit, className = "" }: Props) {
-  const tiers = useMemo(() => buildTiers(coasters), [coasters]);
+export default function ParkCoasterList({ coasters, states, storedStates, onStateChange, loading = false, cap = 0, isAdminMode = false, onAdd, onEdit, className = "" }: Props) {
+  const stateOf = (c: RollerCoaster): CoasterVisitState => states?.[c.id] ?? "open";
+  const [showNotOpen, setShowNotOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
-  const total = coasters.length;
+
+  // Open coasters are ranked in tiers; the ones that were gone or not there yet
+  // follow in muted groups of their own and do not count.
+  const open = useMemo(() => coasters.filter((c) => (states?.[c.id] ?? "open") === "open"), [coasters, states]);
+  const defunct = useMemo(() => coasters.filter((c) => states?.[c.id] === "defunct"), [coasters, states]);
+  const notOpen = useMemo(() => coasters.filter((c) => states?.[c.id] === "not_open"), [coasters, states]);
+  // Admins always see the not yet open ones: that is where their state is changed.
+  const notOpenShown = showNotOpen || isAdminMode;
+
+  const tiers = useMemo(() => {
+    const list = buildTiers(open);
+    const byName = (a: RollerCoaster, b: RollerCoaster) => String(a.name).localeCompare(String(b.name));
+    if (defunct.length) list.push({ label: "Defunct", hex: "#64748b", items: [...defunct].sort(byName), muted: true, gone: true });
+    if (notOpen.length && notOpenShown) list.push({ label: "Not yet open", hex: "#64748b", items: [...notOpen].sort(byName), muted: true, gone: true });
+    return list;
+  }, [open, defunct, notOpen, notOpenShown]);
+  const total = open.length;
+  const rowCount = tiers.reduce((n, t) => n + t.items.length, 0);
   // Cap at `cap`, unless that would hide a single coaster: then show all.
-  const capped = cap > 0 && !expanded && total > cap + 1;
+  const capped = cap > 0 && !expanded && rowCount > cap + 1;
 
   const header = (
     <div className="flex items-baseline justify-between mb-2">
@@ -117,7 +143,7 @@ export default function ParkCoasterList({ coasters, loading = false, cap = 0, is
     );
   }
 
-  if (!total) {
+  if (!coasters.length) {
     return (
       <div className={className}>
         {header}
@@ -132,8 +158,24 @@ export default function ParkCoasterList({ coasters, loading = false, cap = 0, is
   const visible = capped ? rows.slice(0, cap) : rows;
   const peek = capped ? rows[cap] : null;
 
-  const Row = ({ c }: { c: RollerCoaster }) => (
-    <li className="group grid grid-cols-[1fr_auto_auto] items-baseline gap-3 py-[2px] lg:py-[2px] lg:border-t lg:border-white/[0.06] lg:first:border-t-0">
+  // The admin's choice for this coaster on this visit: automatic, or one of the states.
+  const StatePicker = ({ c }: { c: RollerCoaster }) => {
+    const chosen = storedStates?.find((s) => s.coasterId === c.id)?.state ?? "auto";
+    return (
+      <select
+        value={chosen}
+        onChange={(e) => onStateChange?.(c, e.target.value === "auto" ? null : (e.target.value as CoasterVisitState))}
+        aria-label={`State of ${c.name} on this visit`}
+        className={`bg-transparent text-[11px] cursor-pointer outline-none ${chosen === "auto" ? "text-slate-600" : "text-amber-400"}`}
+      >
+        <option value="auto" className="bg-slate-900">Auto ({COASTER_STATE_LABELS[stateOf(c)]})</option>
+        {COASTER_VISIT_STATES.map((s) => <option key={s} value={s} className="bg-slate-900">{COASTER_STATE_LABELS[s]}</option>)}
+      </select>
+    );
+  };
+
+  const Row = ({ c, muted = false }: { c: RollerCoaster; muted?: boolean }) => (
+    <li className={`group grid grid-cols-[1fr_auto_auto] items-baseline gap-3 py-[2px] lg:py-[2px] lg:border-t lg:border-white/[0.06] lg:first:border-t-0 ${muted ? "opacity-60" : ""}`}>
       {/* The coaster is what stands out: white and bold, with a small orange chevron as the "this opens" signal. */}
       <Link href={`/coasters/${c.slug}`} className="min-w-0 flex items-center gap-1.5 text-[15px] lg:text-[18px] font-semibold text-white hover:text-slate-200 active:opacity-60 transition-colors">
         <span className="truncate">{c.name}</span>
@@ -146,6 +188,7 @@ export default function ParkCoasterList({ coasters, loading = false, cap = 0, is
         <span className={`min-w-[2.2em] text-right text-[1.05rem] lg:text-[1.3rem] font-bold tabular-nums tracking-tight ${ridden(c) ? getRatingColor(rating(c)) : "text-slate-600"}`}>
           {ridden(c) ? formatScore(rating(c)) : "NR"}
         </span>
+        {isAdminMode && storedStates && onStateChange && <StatePicker c={c} />}
         {isAdminMode && onEdit && (
           <button type="button" onClick={() => onEdit(c)} aria-label={`Edit ${c.name}`}
             className="text-slate-600 hover:text-white transition-colors cursor-pointer text-xs leading-none">✎</button>
@@ -172,14 +215,14 @@ export default function ParkCoasterList({ coasters, loading = false, cap = 0, is
         {visible.map(({ tier, c, first }) => (
           <React.Fragment key={c.id}>
             {first && <TierHead tier={tier} />}
-            <ul><Row c={c} /></ul>
+            <ul><Row c={c} muted={tier.gone} /></ul>
           </React.Fragment>
         ))}
         {peek && (
           <>
             {peek.first && <TierHead tier={peek.tier} />}
             <div className="relative h-[26px] overflow-hidden" aria-hidden inert>
-              <ul><Row c={peek.c} /></ul>
+              <ul><Row c={peek.c} muted={peek.tier.gone} /></ul>
               <div className="absolute inset-0 bg-gradient-to-b from-[#0f172a]/10 via-[#0f172a]/70 to-[#0f172a]" />
             </div>
           </>
@@ -198,6 +241,15 @@ export default function ParkCoasterList({ coasters, loading = false, cap = 0, is
             Show all {total} coasters
           </button>
         </div>
+      )}
+      {notOpen.length > 0 && !notOpenShown && (
+        <button
+          type="button"
+          onClick={() => setShowNotOpen(true)}
+          className="mt-4 text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500 hover:text-white transition-colors cursor-pointer"
+        >
+          + {notOpen.length} not yet open on this visit
+        </button>
       )}
     </div>
   );

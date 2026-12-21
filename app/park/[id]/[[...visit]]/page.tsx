@@ -5,6 +5,7 @@ import { permanentRedirect, redirect, notFound } from "next/navigation";
 import ParkPageClient from "../ParkPageClient";
 import { LEGACY_PARK_SLUGS } from "@/app/lib/slug";
 import { findVisitBySlug, visitSlugOf } from "@/app/lib/visitSlug";
+import type { StoredCoasterState } from "@/app/utils/coasterVisitState";
 import { computeParkRanks, type ParkRanks, type RankedPark } from "@/app/utils/parkRanks";
 
 type PageProps = {
@@ -107,6 +108,19 @@ async function getCoasters(numericId: number): Promise<any[] | null> {
     if (!res.ok) return null;
     const data = await res.json();
     return Array.isArray(data) ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+// The coaster states chosen per visit (open / not yet open / defunct), seeded so the
+// coaster list is right on the first paint. Null = fetch failed (client will fetch).
+async function getCoasterStates(numericId: number): Promise<StoredCoasterState[] | null> {
+  try {
+    const res = await fetch(`${BASE}api/park/${numericId}/coaster-states`, { cache: "force-cache", next: { tags: ["content"] } });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return Array.isArray(data.states) ? data.states : null;
   } catch {
     return null;
   }
@@ -224,7 +238,7 @@ export default async function Page({ params, searchParams }: PageProps) {
   // Server-render the published review prose into the initial HTML (same text the
   // client shows). Honor ?visit= deep links when they name a published rating;
   // otherwise fall back to the latest published visit (the client default).
-  const [ratings, coasters, ranks] = await Promise.all([getRatings(data.id), getCoasters(data.id), getParkRanks(data.id)]);
+  const [ratings, coasters, ranks, coasterStates] = await Promise.all([getRatings(data.id), getCoasters(data.id), getParkRanks(data.id), getCoasterStates(data.id)]);
 
   // Old links, /park/liseberg?visit=102, go to the visit's own address.
   const legacyVisit = legacyVisitId ? ratings.find((r: any) => r.id === Number(legacyVisitId)) : undefined;
@@ -317,6 +331,7 @@ export default async function Page({ params, searchParams }: PageProps) {
         initialGalleryImages={galleryImages}
         initialRatings={ratings}
         initialCoasters={coasters ?? undefined}
+        initialCoasterStates={coasterStates ?? undefined}
         initialRanks={ranks}
         initialExplanations={texts.explanations}
         initialSectionImages={texts.sectionImages}
