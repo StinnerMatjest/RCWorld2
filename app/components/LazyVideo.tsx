@@ -21,6 +21,11 @@ export default function LazyVideo({ src, className = "", style, ...rest }: { src
   const [file, setFile] = useState(() => inlineUrl(src));
   const rootRef = useRef<HTMLElement | null>(null);
   const posterRef = useRef<HTMLImageElement | null>(null);
+  // The reader paused the clip: it stays paused when it scrolls out of view and back.
+  const pausedByReader = useRef(false);
+  // Set while this component pauses the clip itself (it left the screen), so that
+  // pause is not mistaken for the reader's.
+  const pausingOffscreen = useRef(false);
 
   // A cached poster can be complete before its load handler is attached.
   useEffect(() => { const p = posterRef.current; if (p && p.complete && p.naturalWidth > 0) setPosterOk(true); }, []);
@@ -37,12 +42,16 @@ export default function LazyVideo({ src, className = "", style, ...rest }: { src
   // Converted clips start on their own the first time they come into view.
   useEffect(() => { if (inView && posterOk) setPlaying(true); }, [inView, posterOk]);
 
-  // Once started: play while on screen, pause while away.
+  // Once started: play while on screen (unless the reader paused it), pause while away.
   useEffect(() => {
     const v = rootRef.current as HTMLVideoElement | null;
     if (!playing || !v || v.tagName !== "VIDEO") return;
-    if (inView) v.play().catch(() => {});
-    else v.pause();
+    if (inView) {
+      if (!pausedByReader.current) v.play().catch(() => {});
+    } else if (!v.paused) {
+      pausingOffscreen.current = true;
+      v.pause();
+    }
   }, [playing, inView]);
 
   if (playing) {
@@ -55,7 +64,12 @@ export default function LazyVideo({ src, className = "", style, ...rest }: { src
         // No 1080 px copy after all: the clip itself plays.
         onError={() => { if (file !== src) setFile(src); }}
         // Fullscreen is the whole screen: play the clip at its full size there (a 4K clip stays 4K).
+        onPause={() => {
+          if (pausingOffscreen.current) pausingOffscreen.current = false;
+          else pausedByReader.current = true;
+        }}
         onPlay={(e) => {
+          pausedByReader.current = false;
           const v = e.currentTarget;
           v.onfullscreenchange = () => { if (document.fullscreenElement === v && file !== src) { const t = v.currentTime; setFile(src); v.currentTime = t; } };
         }}
