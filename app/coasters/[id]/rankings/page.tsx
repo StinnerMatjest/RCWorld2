@@ -75,7 +75,13 @@ export default function DetailedRankingsPage() {
             generateResult(c => c.parkId === coaster.parkId, "Park Ranking", <MapPin />, park?.name || "This Park"),
             // FIX: Updated to manufacturerName
             generateResult(c => c.manufacturerName === coaster.manufacturerName, "Manufacturer", <Factory />, coaster.manufacturerName || "Unknown"),
-            generateResult(c => !!c.model && c.model === coaster.model, "Model Ranking", <Tag />, coaster.model || "Same Model"),
+            // Model names are only unique per manufacturer (e.g. Intamin and Gerstlauer both have a "Family Coaster")
+            generateResult(
+                c => !!c.model && c.model === coaster.model && c.manufacturerName === coaster.manufacturerName,
+                "Model Ranking",
+                <Tag />,
+                coaster.model || "Same Model"
+            ),
             generateResult(c => c.year === coaster.year, "Class of " + coaster.year, <Calendar />, String(coaster.year)),
 
             // Type Ranking
