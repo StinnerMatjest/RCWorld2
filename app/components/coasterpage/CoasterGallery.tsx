@@ -12,6 +12,22 @@ import { placeCover, replaceCovers, tileFraming } from "@/app/lib/coverPlacement
 import { useAdminMode } from "../../context/AdminModeContext";
 import { useScrollLock } from "@/app/hooks/useScrollLock";
 import LoadingSpinner from "@/app/components/LoadingSpinner";
+import { CropDialog } from "./photo-crop/CropDialog";
+import { SelectedPhotoRow } from "./photo-crop/SelectedPhotoRow";
+import { canCropFile } from "./photo-crop/cutPhoto";
+
+/** Photos from the park gallery that can be cropped: stored images in a format browsers show (not clips or GIFs). */
+const canCropStoredPhoto = (path: string) => isR2Image(path) && /\.(jpe?g|png|webp|avif)$/i.test(path);
+
+/** Sends a photo through the normal upload (which also makes its stored sizes); gives back its public address. */
+async function uploadPhoto(file: File, title: string): Promise<string> {
+    const formData = new FormData();
+    formData.append("file", file);
+    formData.append("title", title);
+    const res = await fetch("/api/upload", { method: "POST", body: formData });
+    if (!res.ok) throw new Error(`Upload failed for ${file.name}`);
+    return (await res.json()).imagePath;
+}
 
 interface CoasterGalleryProps {
     coasterId: number;
@@ -59,11 +75,33 @@ const CoasterImageManagerModal = ({
     // Upload Mode State
     const [files, setFiles] = useState<File[]>([]);
 
+    // Cropping: a crop is a new file, the park gallery's original is never changed.
+    const [croppedParkPhotos, setCroppedParkPhotos] = useState<Record<string, File>>({});
+    const [croppedFileIndexes, setCroppedFileIndexes] = useState<number[]>([]);
+    const [cropTarget, setCropTarget] = useState<{ kind: "file"; index: number } | { kind: "park"; path: string } | null>(null);
+
+    const applyCrop = (cropped: File) => {
+        if (cropTarget?.kind === "file") {
+            const index = cropTarget.index;
+            setFiles(list => list.map((f, i) => (i === index ? cropped : f)));
+            setCroppedFileIndexes(list => (list.includes(index) ? list : [...list, index]));
+        } else if (cropTarget?.kind === "park") {
+            const path = cropTarget.path;
+            setCroppedParkPhotos(map => ({ ...map, [path]: cropped }));
+        }
+        setCropTarget(null);
+    };
+
     // With several photos at once there is no single caption or header image.
     const isBulk = (mode === "select" ? selectedParkImageUrls.length : files.length) > 1;
 
     const toggleParkImage = (path: string) =>
         setSelectedParkImageUrls(urls => urls.includes(path) ? urls.filter(u => u !== path) : [...urls, path]);
+
+    const pickFiles = (picked: File[]) => {
+        setFiles(picked);
+        setCroppedFileIndexes([]);
+    };
 
     useEffect(() => {
         if (mode === "select" && parkImages.length === 0) {
@@ -95,11 +133,15 @@ const CoasterImageManagerModal = ({
                 for (let i = 0; i < selectedParkImageUrls.length; i++) {
                     const fileSuffix = isBulk ? ` (${i + 1})` : "";
                     const title = `${coasterName}${fileSuffix}${!isBulk && isHeader ? " - HEADER" : ""}`;
+                    // A cropped photo is uploaded as a new image; an uncropped one is shared with the park gallery as before.
+                    const parkPath = selectedParkImageUrls[i];
+                    const cropped = croppedParkPhotos[parkPath];
+                    const path = cropped ? await uploadPhoto(cropped, `${coasterName}${fileSuffix}`) : parkPath;
                     const res = await fetch(`/api/coasters/${coasterId}/gallery`, {
                         method: "POST",
                         headers: { "Content-Type": "application/json" },
                         body: JSON.stringify({
-                            path: selectedParkImageUrls[i],
+                            path,
                             title,
                             description: isBulk ? "" : description,
                             isHeader: isBulk ? false : isHeader,
@@ -114,17 +156,10 @@ const CoasterImageManagerModal = ({
 
                 for (let i = 0; i < files.length; i++) {
                     const file = files[i];
-                    const formData = new FormData();
-                    formData.append("file", file);
-
                     const fileSuffix = isBulk ? ` (${i + 1})` : "";
-                    const r2Title = `${coasterName}${fileSuffix}`;
-                    formData.append("title", r2Title);
 
                     // 1. Upload to R2
-                    const r2Res = await fetch("/api/upload", { method: "POST", body: formData });
-                    if (!r2Res.ok) throw new Error(`Upload failed for ${file.name}`);
-                    const { imagePath } = await r2Res.json();
+                    const imagePath = await uploadPhoto(file, `${coasterName}${fileSuffix}`);
 
                     // 2. Save to DB
                     const dbTitle = `${coasterName}${fileSuffix}${!isBulk && isHeader ? " - HEADER" : ""}`;
@@ -222,10 +257,40 @@ const CoasterImageManagerModal = ({
                                         type="file"
                                         accept="image/*,video/*"
                                         multiple
-                                        onChange={(e) => setFiles(Array.from(e.target.files || []))}
+                                        onChange={(e) => pickFiles(Array.from(e.target.files || []))}
                                         className="block w-full text-sm text-slate-400 file:mr-4 file:py-2.5 file:px-4 file:rounded-xl file:border-0 file:text-sm file:font-bold file:bg-slate-800 file:text-white hover:file:bg-slate-700 bg-slate-950 border border-slate-700 rounded-xl p-2 cursor-pointer transition-colors"
                                     />
                                     {files.length > 0 && <p className="mt-2 text-xs text-brand font-semibold">{files.length} file(s) selected.</p>}
+                                </div>
+                            )}
+
+                            {/* Photos about to be added, each with the option to crop it first */}
+                            {mode === "select" && selectedParkImageUrls.some(canCropStoredPhoto) && (
+                                <div className="space-y-2">
+                                    {selectedParkImageUrls.map((path, i) => (
+                                        <SelectedPhotoRow
+                                            key={path}
+                                            source={variantUrl(path, 480)}
+                                            label={`Photo ${i + 1}`}
+                                            isCropped={path in croppedParkPhotos}
+                                            canCrop={canCropStoredPhoto(path)}
+                                            onCrop={() => setCropTarget({ kind: "park", path })}
+                                        />
+                                    ))}
+                                </div>
+                            )}
+                            {mode === "upload" && files.some(canCropFile) && (
+                                <div className="space-y-2">
+                                    {files.map((file, i) => (
+                                        <SelectedPhotoRow
+                                            key={i}
+                                            source={file}
+                                            label={file.name}
+                                            isCropped={croppedFileIndexes.includes(i)}
+                                            canCrop={canCropFile(file)}
+                                            onCrop={() => setCropTarget({ kind: "file", index: i })}
+                                        />
+                                    ))}
                                 </div>
                             )}
 
@@ -260,6 +325,14 @@ const CoasterImageManagerModal = ({
                         </div>
                     )}
                 </div>
+
+                {cropTarget && (
+                    <CropDialog
+                        source={cropTarget.kind === "file" ? files[cropTarget.index] : cropTarget.path}
+                        onDone={applyCrop}
+                        onCancel={() => setCropTarget(null)}
+                    />
+                )}
 
                 <div className="p-4 border-t border-slate-700 bg-slate-900 flex justify-end gap-3">
                     <button onClick={onClose} disabled={loading} className="px-6 py-2.5 rounded-xl text-slate-300 font-bold hover:bg-slate-800 transition-colors disabled:opacity-50 cursor-pointer">
