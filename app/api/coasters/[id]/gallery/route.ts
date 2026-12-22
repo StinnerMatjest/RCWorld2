@@ -228,6 +228,16 @@ export async function PATCH(
     const imageId = Number(body.imageId);
     if (!imageId) return NextResponse.json({ error: "Missing imageId" }, { status: 400 });
 
+    // A new caption: { imageId, description }.
+    if (typeof body.description === "string" && body.featured === undefined && body.focusMobile === undefined && body.focusDesktop === undefined) {
+      const res = await client.query(
+        `UPDATE coastergallery SET description = $3 WHERE id = $1 AND coaster_id = $2 RETURNING ${COLS}`,
+        [imageId, coasterId, body.description.trim().slice(0, 1000)]
+      );
+      if (!res.rows[0]) return NextResponse.json({ error: "Photo not found" }, { status: 404 });
+      return NextResponse.json({ success: true, image: res.rows[0] }, { status: 200 });
+    }
+
     if (typeof body.featured === "boolean" && body.focusMobile === undefined && body.focusDesktop === undefined) {
       const res = await client.query(
         `UPDATE coastergallery SET featured = $3 WHERE id = $1 AND coaster_id = $2 RETURNING ${COLS}`,

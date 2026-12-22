@@ -8,6 +8,7 @@ import { R2Image } from "../R2Image";
 import { useAdminMode } from "../../context/AdminModeContext";
 import { TransformWrapper, TransformComponent, ReactZoomPanPinchRef } from "react-zoom-pan-pinch";
 import { isR2Image, variantKey } from "@/app/lib/imageVariants";
+import { useDragAutoScroll } from "@/app/hooks/useDragAutoScroll";
 const ImageUploaderModal = dynamic(() => import("@/app/components/ImageUploaderModal"), { ssr: false });
 
 /**
@@ -206,6 +207,7 @@ const VisitGallery: React.FC<GalleryProps> = ({ visitId, parkName, initialImages
   // --- DRAG AND DROP & BATCH SAVE STATE ---
   const [draggedIndex, setDraggedIndex] = useState<number | null>(null);
   const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
+  useDragAutoScroll(draggedIndex !== null);
   const [hasUnsavedOrder, setHasUnsavedOrder] = useState(false);
   const [isSavingOrder, setIsSavingOrder] = useState(false);
   const wasDragged = useRef(false);
