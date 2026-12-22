@@ -14,6 +14,7 @@ import { useScrollLock } from "@/app/hooks/useScrollLock";
 import LoadingSpinner from "@/app/components/LoadingSpinner";
 import { CropDialog } from "./photo-crop/CropDialog";
 import { SelectedPhotoRow } from "./photo-crop/SelectedPhotoRow";
+import { GalleryCaptionEditor } from "./GalleryCaptionEditor";
 import { canCropFile } from "./photo-crop/cutPhoto";
 
 /** Photos from the park gallery that can be cropped: stored images in a format browsers show (not clips or GIFs). */
@@ -790,11 +791,14 @@ const CoasterGallery: React.FC<CoasterGalleryProps> = ({ coasterId, coasterName,
 
                         {/* Bottom Bar: Descriptions and Dots */}
                         <div className="p-6 bg-gradient-to-t from-black/90 via-black/50 to-transparent z-50">
-                            {selected.description && (
-                                <p className="text-white text-center text-sm md:text-base font-medium mb-6 max-w-3xl mx-auto drop-shadow-md" onClick={(e) => e.stopPropagation()}>
-                                    {selected.description}
-                                </p>
-                            )}
+                            <GalleryCaptionEditor
+                                key={selected.id}
+                                coasterId={coasterId}
+                                imageId={selected.id}
+                                caption={selected.description}
+                                isAdmin={isAdminMode}
+                                onSaved={(description) => setImages(list => list.map(img => (img.id === selected.id ? { ...img, description } : img)))}
+                            />
                             <div className="w-full flex items-center justify-center" ref={dotsContainerRef}>
                                 <div
                                     className="px-3 py-2 rounded-full bg-black/50 border border-white/10 backdrop-blur-xl"
