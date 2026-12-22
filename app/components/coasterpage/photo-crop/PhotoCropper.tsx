@@ -109,8 +109,9 @@ export function PhotoCropper({ src, busy, onCancel, onApply }: {
   const isWhole = rect.x === 0 && rect.y === 0 && rect.w === 1 && rect.h === 1;
 
   return (
-    <div className="fixed inset-0 z-[1100] bg-black/95 flex flex-col">
-      <div className="flex-1 min-h-0 flex items-center justify-center p-4 sm:p-8">
+    <div className="fixed inset-0 z-[1100] bg-black flex flex-col">
+      {/* overflow-hidden keeps the rectangle's dimming shadow inside this area, off the toolbar */}
+      <div className="flex-1 min-h-0 flex items-center justify-center p-4 sm:p-8 overflow-hidden">
         {/* The frame is exactly as big as the photo, so the rectangle's percentages are fractions of the photo. */}
         <div ref={frameRef} className="relative inline-block max-w-full select-none touch-none">
           {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -148,7 +149,7 @@ export function PhotoCropper({ src, busy, onCancel, onApply }: {
         </div>
       </div>
 
-      <div className="bg-slate-900 border-t border-slate-700 p-4 space-y-3">
+      <div className="relative z-10 bg-slate-900 border-t border-slate-700 p-4 space-y-3">
         <div className="flex flex-wrap items-center gap-2">
           {RATIOS.map((r) => (
             <button
