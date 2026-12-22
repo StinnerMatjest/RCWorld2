@@ -11,6 +11,7 @@ import React, { useState, useEffect, useRef } from "react";
 import { placeCover, replaceCovers, tileFraming } from "@/app/lib/coverPlacement";
 import { useAdminMode } from "../../context/AdminModeContext";
 import { useScrollLock } from "@/app/hooks/useScrollLock";
+import { useDragAutoScroll } from "@/app/hooks/useDragAutoScroll";
 import LoadingSpinner from "@/app/components/LoadingSpinner";
 import { CropDialog } from "@/app/components/photo-crop/CropDialog";
 import { SelectedPhotoRow } from "@/app/components/photo-crop/SelectedPhotoRow";
@@ -372,6 +373,7 @@ const CoasterGallery: React.FC<CoasterGalleryProps> = ({ coasterId, coasterName,
     // Image position
     const [draggedIndex, setDraggedIndex] = useState<number | null>(null);
     const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
+    useDragAutoScroll(draggedIndex !== null);
     const [isSavingOrder, setIsSavingOrder] = useState(false);
 
     useEffect(() => {
