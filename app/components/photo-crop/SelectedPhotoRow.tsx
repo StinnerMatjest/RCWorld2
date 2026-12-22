@@ -19,7 +19,7 @@ export function SelectedPhotoRow({ source, label, isCropped, canCrop, onCrop }: 
     <div className="flex items-center gap-3 bg-slate-950 border border-slate-800 rounded-xl p-2">
       <div className="w-14 h-14 shrink-0 rounded-lg overflow-hidden bg-slate-800">
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        {thumb && <img src={thumb} alt="" className="w-full h-full object-cover" />}
+        {thumb ? <img src={thumb} alt="" className="w-full h-full object-cover" /> : <span className="w-full h-full flex items-center justify-center text-[10px] font-bold uppercase text-slate-500">{typeof source !== "string" && source.type.startsWith("video/") ? "Video" : ""}</span>}
       </div>
       <p className="flex-1 min-w-0 truncate text-sm text-slate-300">
         {label}

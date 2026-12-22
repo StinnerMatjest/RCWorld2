@@ -2,6 +2,9 @@
 
 import React, { useState } from "react";
 import { useScrollLock } from "@/app/hooks/useScrollLock";
+import { CropDialog } from "@/app/components/photo-crop/CropDialog";
+import { SelectedPhotoRow } from "@/app/components/photo-crop/SelectedPhotoRow";
+import { canCropFile } from "@/app/components/photo-crop/cutPhoto";
 
 type ImageUploaderModalProps = {
   visitId: number;
@@ -24,6 +27,23 @@ export default function ImageUploaderModal({
   const [description, setDescription] = useState("");
   const [isHeader, setIsHeader] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Cropping a picked photo replaces it in the list with the cropped copy (a new JPEG).
+  const [croppedIndexes, setCroppedIndexes] = useState<number[]>([]);
+  const [cropIndex, setCropIndex] = useState<number | null>(null);
+
+  const pickFiles = (picked: File[]) => {
+    setFiles(picked);
+    setCroppedIndexes([]);
+  };
+
+  const applyCrop = (cropped: File) => {
+    const index = cropIndex;
+    if (index === null) return;
+    setFiles((list) => list.map((f, i) => (i === index ? cropped : f)));
+    setCroppedIndexes((list) => (list.includes(index) ? list : [...list, index]));
+    setCropIndex(null);
+  };
 
   // New state for tracking upload progress
   const [loading, setLoading] = useState(false);
@@ -120,29 +140,32 @@ export default function ImageUploaderModal({
   // Calculate percentage for the progress bar
   const progressPercentage = files.length > 0 ? Math.round((uploadProgress / files.length) * 100) : 0;
 
+  const isBulk = files.length > 1;
+
   return (
-    // Removed backdrop-blur-sm, increased opacity to bg-black/80 for better performance
-    <div className="fixed inset-0 z-[1000] bg-black/80 flex items-center justify-center">
-      <div className="relative bg-gray-800 dark:text-gray-100 border border-white/10 rounded-lg shadow-xl w-full max-w-md mx-4 p-6">
+    // The same look as the coaster gallery's uploader (coasterpage/CoasterGallery.tsx).
+    <div className="fixed inset-0 z-[1000] bg-black/80 flex items-center justify-center p-4">
+      <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-2xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
+        <h2 className="px-6 py-4 border-b border-slate-700 text-lg font-bold text-white">Add Gallery Image</h2>
 
         {loading ? (
           // --- UPLOADING STATE ---
-          <div className="py-8 flex flex-col items-center justify-center text-center space-y-6 animate-fadeIn">
+          <div className="flex-1 py-16 flex flex-col items-center justify-center text-center space-y-6">
             <div className="relative w-16 h-16">
-              <div className="absolute inset-0 border-4 border-blue-500/20 rounded-full"></div>
-              <div className="absolute inset-0 border-4 border-blue-500 border-t-transparent rounded-full animate-spin"></div>
+              <div className="absolute inset-0 border-4 border-brand/20 rounded-full"></div>
+              <div className="absolute inset-0 border-4 border-brand border-t-transparent rounded-full animate-spin"></div>
             </div>
 
-            <div className="space-y-2 w-full px-4">
+            <div className="space-y-2 w-full px-8">
               <h3 className="text-xl font-bold text-white">Uploading Images...</h3>
-              <p className="text-sm text-gray-400">
+              <p className="text-sm text-slate-400">
                 {uploadProgress} of {files.length} completed
               </p>
 
               {/* Progress Bar */}
-              <div className="w-full bg-gray-900 rounded-full h-2 mt-4 overflow-hidden border border-white/10">
+              <div className="w-full bg-slate-950 rounded-full h-2 mt-4 overflow-hidden border border-slate-800">
                 <div
-                  className="bg-blue-500 h-2 transition-all duration-300 ease-out"
+                  className="bg-brand h-2 transition-all duration-300 ease-out"
                   style={{ width: `${progressPercentage}%` }}
                 ></div>
               </div>
@@ -150,88 +173,82 @@ export default function ImageUploaderModal({
           </div>
         ) : (
           // --- FORM STATE ---
-          <>
-            <h2 className="text-xl font-semibold mb-4 text-white">
-              Add Gallery Image
-            </h2>
-
-            <form onSubmit={handleUploadClick} className="space-y-4">
+          <form onSubmit={handleUploadClick} className="flex-1 min-h-0 flex flex-col">
+            <div className="flex-1 overflow-y-auto p-6 space-y-6">
               <div>
-                <label className="block text-sm font-medium mb-1 text-gray-300">
-                  Image Files
-                </label>
+                <label className="block text-sm font-bold mb-2 text-slate-300">Select Files</label>
                 <input
                   type="file"
                   accept="image/*,video/*"
                   multiple
-                  onChange={(e) => setFiles(Array.from(e.target.files || []))}
-                  className="block w-full p-2 rounded-md border border-gray-300 bg-white text-gray-900 file:mr-4 file:rounded-md file:border-0 file:bg-gray-100 file:px-3 file:py-2
-                             focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 focus-visible:ring-offset-white
-                             dark:bg-gray-900 dark:text-gray-100 dark:border-white/10 dark:file:bg-gray-800 dark:file:text-gray-100 dark:focus-visible:ring-offset-gray-800"
+                  onChange={(e) => pickFiles(Array.from(e.target.files || []))}
+                  className="block w-full text-sm text-slate-400 file:mr-4 file:py-2.5 file:px-4 file:rounded-xl file:border-0 file:text-sm file:font-bold file:bg-slate-800 file:text-white hover:file:bg-slate-700 bg-slate-950 border border-slate-700 rounded-xl p-2 cursor-pointer transition-colors"
                 />
                 {files.length > 0 && (
-                  <p className="mt-2 text-sm text-gray-400">
+                  <p className="mt-2 text-xs text-brand font-semibold">
                     {files.length} file{files.length > 1 ? "s" : ""} selected.
                   </p>
                 )}
               </div>
 
-              <div>
-                <label className="block text-sm font-medium mb-1 text-gray-300">
-                  Description
+              {/* The photos about to be added: a preview of each, with the option to crop it first */}
+              {files.length > 0 && (
+                <div className="space-y-2">
+                  {files.map((file, i) => (
+                    <SelectedPhotoRow
+                      key={i}
+                      source={file}
+                      label={file.name}
+                      isCropped={croppedIndexes.includes(i)}
+                      canCrop={canCropFile(file)}
+                      onCrop={() => setCropIndex(i)}
+                    />
+                  ))}
+                </div>
+              )}
+
+              <div className="bg-slate-800/50 p-5 rounded-xl border border-slate-700 space-y-4">
+                <div>
+                  <label className="block text-sm font-bold mb-2 text-slate-300">Caption / Description</label>
+                  <textarea
+                    value={isBulk ? "" : description}
+                    onChange={(e) => setDescription(e.target.value)}
+                    disabled={isBulk}
+                    placeholder={isBulk ? "Disabled when adding several photos" : "Optional image description"}
+                    rows={2}
+                    className="w-full p-3 rounded-xl bg-slate-900 border border-slate-700 text-white placeholder-slate-500 focus:ring-1 focus:ring-brand focus:border-brand outline-none disabled:opacity-50"
+                  />
+                </div>
+                <label className="flex items-center gap-3 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={isBulk ? false : isHeader}
+                    onChange={(e) => setIsHeader(e.target.checked)}
+                    disabled={isBulk}
+                    className="w-5 h-5 accent-brand disabled:opacity-50"
+                  />
+                  <span className={`text-sm font-bold ${isBulk ? "text-slate-600" : "text-slate-300"}`}>
+                    Use as this visit&apos;s header {isBulk && "(Disabled for bulk uploads)"}
+                  </span>
                 </label>
-                <textarea
-                  value={files.length > 1 ? "" : description}
-                  onChange={(e) => setDescription(e.target.value)}
-                  disabled={files.length > 1}
-                  placeholder={files.length > 1 ? "Descriptions are disabled for bulk uploads" : "Image description (optional)"}
-                  rows={3}
-                  className={`block w-full p-3 rounded-md border 
- focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 
- bg-gray-900 text-gray-100 border-white/10 placeholder-gray-500 focus-visible:ring-offset-gray-800
- ${files.length > 1 ? "opacity-50 cursor-not-allowed bg-gray-800/50" : ""}`}
-                />
               </div>
 
-              <div className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  id="isHeader"
-                  checked={files.length > 1 ? false : isHeader}
-                  onChange={(e) => setIsHeader(e.target.checked)}
-                  disabled={files.length > 1}
-                  className={`w-4 h-4 accent-blue-600 ${files.length > 1 ? "opacity-50 cursor-not-allowed" : ""}`}
-                />
-                <label
-                  htmlFor="isHeader"
-                  className={`text-sm ${files.length > 1 ? " text-gray-500" : " text-gray-300"}`}
-                >
-                  Use as this visit&apos;s header {files.length > 1 && "(Disabled for bulk uploads)"}
-                </label>
-              </div>
+              {error && <p className="text-red-400 text-sm font-semibold">{error}</p>}
+            </div>
 
-              {error && <p className="text-sm text-red-400">{error}</p>}
+            <div className="p-4 border-t border-slate-700 bg-slate-900 flex justify-end gap-3">
+              <button type="button" onClick={onCloseAction} className="px-6 py-2.5 rounded-xl text-slate-300 font-bold hover:bg-slate-800 transition-colors cursor-pointer">
+                Cancel
+              </button>
+              <button type="submit" className="px-6 py-2.5 rounded-xl bg-brand hover:bg-brand-light text-white font-black shadow-lg transition-colors cursor-pointer">
+                Upload
+              </button>
+            </div>
+          </form>
+        )}
 
-              <div className="flex justify-end gap-3 pt-2">
-                <button
-                  type="submit"
-                  className="px-4 py-2 rounded-md text-white transition cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 focus-visible:ring-offset-gray-800 bg-blue-500 hover:bg-blue-400"
-                >
-                  Upload
-                </button>
-
-                <button
-                  type="button"
-                  onClick={onCloseAction}
-                  className="px-4 py-2 rounded-md border border-gray-300 text-gray-800 hover:bg-gray-100 cursor-pointer
-                             focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 focus-visible:ring-offset-white
-                             dark:border-white/10 dark:text-gray-100 dark:bg-gray-700 dark:hover:bg-gray-600 dark:focus-visible:ring-offset-gray-800"
-                >
-                  Cancel
-                </button>
-              </div>
-            </form>
-          </>
+        {cropIndex !== null && files[cropIndex] && (
+          <CropDialog source={files[cropIndex]} onDone={applyCrop} onCancel={() => setCropIndex(null)} />
         )}
       </div>
     </div>

@@ -12,10 +12,10 @@ import { placeCover, replaceCovers, tileFraming } from "@/app/lib/coverPlacement
 import { useAdminMode } from "../../context/AdminModeContext";
 import { useScrollLock } from "@/app/hooks/useScrollLock";
 import LoadingSpinner from "@/app/components/LoadingSpinner";
-import { CropDialog } from "./photo-crop/CropDialog";
-import { SelectedPhotoRow } from "./photo-crop/SelectedPhotoRow";
+import { CropDialog } from "@/app/components/photo-crop/CropDialog";
+import { SelectedPhotoRow } from "@/app/components/photo-crop/SelectedPhotoRow";
 import { GalleryCaptionEditor } from "./GalleryCaptionEditor";
-import { canCropFile } from "./photo-crop/cutPhoto";
+import { canCropFile } from "@/app/components/photo-crop/cutPhoto";
 
 /** Photos from the park gallery that can be cropped: stored images in a format browsers show (not clips or GIFs). */
 const canCropStoredPhoto = (path: string) => isR2Image(path) && /\.(jpe?g|png|webp|avif)$/i.test(path);
