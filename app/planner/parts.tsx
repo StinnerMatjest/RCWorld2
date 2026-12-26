@@ -200,11 +200,16 @@ export function useAway(on: boolean, inside: (t: Element) => boolean, close: () 
 /** While a card or a sheet is open these still take a click: the card itself, what opens another one, the top line, the pages, and a ticket shown over it all. */
 const STAYS_OPEN = "[data-pop], [data-sheet], [data-opens], [data-mast], [data-view], [data-ticketview]";
 
-/** What a step back (or forward again) changed comes on screen and lights up once. */
-export const flash = (sels: string[]) => window.setTimeout(() => {
-  const els = [...new Set(sels.map(s => document.querySelector<HTMLElement>(s)).filter((el): el is HTMLElement => !!el))];
+/**
+ * What a step back (or forward again) changed comes on screen and lights up once. So does what the
+ * other one changed, where it is on the page already: `bring` false, their change never moves our page.
+ */
+export const flash = (sels: string[], bring = true) => window.setTimeout(() => {
+  // A park that is visited more than once has a line for each visit, and a day stands in every one of them: the filled one is meant.
+  const pick = (s: string) => { const all = [...document.querySelectorAll<HTMLElement>(s)]; return all.find(el => el.getAttribute("aria-pressed") === "true") ?? all[0]; };
+  const els = [...new Set(sels.map(pick).filter((el): el is HTMLElement => !!el))];
   const r = els[0]?.getBoundingClientRect();
-  if (r && (r.top < 150 || r.bottom > window.innerHeight - 90 || r.left < 0 || r.right > window.innerWidth)) els[0].scrollIntoView({ block: "center", inline: "center", behavior: "smooth" });
+  if (bring && r && (r.top < 150 || r.bottom > window.innerHeight - 90 || r.left < 0 || r.right > window.innerWidth)) els[0].scrollIntoView({ block: "center", inline: "center", behavior: "smooth" });
   const lit = { outline: "2px solid #F8941E", outlineOffset: "2px" };
   for (const el of els) el.animate([lit, { ...lit, offset: 0.55 }, { outline: "2px solid rgba(248,148,30,0)", outlineOffset: "2px" }], { duration: 1400, easing: "ease-out" });
 }, 110);

@@ -281,6 +281,15 @@ export default function Planner() {
   const showMap = (on: boolean) => { setMapOn(on); keep("planner-mapopen", on ? "1" : "0"); if (!on) setPlacing(null); };
 
   const rev = useRef(0);
+  /** This page, among the ones that have the trip open: what it saves is not news to itself. */
+  const me = useRef("");
+  if (!me.current) me.current = newId();
+  /** The stream of the others' changes is open. */
+  const live = useRef(false);
+  /** A change of theirs came while ours were on their way out: look when ours are saved. */
+  const behind = useRef(false);
+  /** Shows what the other one changed (set further down, where the pages are known). */
+  const theirs = useRef((ops: PlanOp[], before: Plan | null, after: Plan | null) => { void ops; void before; void after; });
   const queue = useRef<PlanOp[]>([]);
   const sending = useRef(false);
   const idRef = useRef<number | null>(null);
@@ -302,7 +311,7 @@ export default function Planner() {
     queue.current = [];
     if (!planId) return;
     for (let n = 0; n < ops.length; n += MAX_OPS) {
-      fetch(`/api/planner/${planId}`, { method: "POST", keepalive: true, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ops: ops.slice(n, n + MAX_OPS) }) }).catch(() => undefined);
+      fetch(`/api/planner/${planId}`, { method: "POST", keepalive: true, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ops: ops.slice(n, n + MAX_OPS), from: me.current }) }).catch(() => undefined);
     }
   }, []);
 
@@ -341,6 +350,17 @@ export default function Planner() {
     if (today >= plan.start && today <= plan.end) setView("plan");
   }, [plan, id, today]);
 
+  /** The trip as it is saved now, when that is newer than what the page has. Not while changes of ours are on their way: what they bring back is newer still. */
+  const catchUp = useCallback(async (planId: number) => {
+    if (sending.current || queue.current.length) { behind.current = true; return; }
+    try {
+      const data = await api<{ rev: number; plan: Plan }>(`/api/planner/${planId}`);
+      // A save of our own that went out meanwhile brings a newer copy back by itself.
+      if (idRef.current !== planId || sending.current || data.rev <= rev.current) return;
+      rev.current = data.rev; setPlan(applyPlanOps(data.plan, queue.current));
+    } catch { /* the next look */ }
+  }, []);
+
   // ---- saving: changes go out in order, a few at a time ----
   const flush = useCallback(async () => {
     const planId = idRef.current;
@@ -351,7 +371,7 @@ export default function Planner() {
     queue.current = queue.current.slice(MAX_OPS);
     let again = 0;
     try {
-      const data = await api<{ rev: number; plan: Plan }>(`/api/planner/${planId}`, { method: "POST", body: JSON.stringify({ ops }) });
+      const data = await api<{ rev: number; plan: Plan }>(`/api/planner/${planId}`, { method: "POST", body: JSON.stringify({ ops, from: me.current }) });
       // The copy that comes back mostly says what the page shows already: then the page keeps its own, and nothing is drawn again.
       if (idRef.current === planId) { rev.current = data.rev; const next = applyPlanOps(data.plan, queue.current); setPlan(p => (p && same(p, next) ? p : next)); setTrouble(false); }
     } catch {
@@ -359,8 +379,9 @@ export default function Planner() {
       if (idRef.current === planId) { queue.current = [...ops, ...queue.current]; setTrouble(true); again = 3000; }
     }
     sending.current = false;
-    if (queue.current.length) window.setTimeout(() => flushRef.current(), again); else setSaving(false);
-  }, []);
+    if (queue.current.length) window.setTimeout(() => flushRef.current(), again);
+    else { setSaving(false); if (behind.current) { behind.current = false; void catchUp(planId); } }
+  }, [catchUp]);
   const flushRef = useRef(flush);
   flushRef.current = flush;
 
@@ -400,6 +421,12 @@ export default function Planner() {
     const v = spots[0].seen.includes(viewRef.current) ? viewRef.current : spots[0].home;
     if (v !== viewRef.current) pickView(v);
     flash(spots.filter(w => w.seen.includes(v)).map(w => w.at(v)).slice(0, 24));
+  };
+  /** What the other one changed lights up once, where it is on the page we are on. Our page stays where it is. */
+  theirs.current = (ops, before, after) => {
+    const v = viewRef.current;
+    const sels = ops.map(op => whereOf(op, before, after)).filter((w): w is NonNullable<typeof w> => !!w && w.seen.includes(v)).map(w => w.at(v));
+    if (sels.length) flash(sels.slice(0, 24), false);
   };
   /** Takes the last step from one pile, does it, and puts what undoes *that* on the other pile. */
   const step = useCallback((from: PlanOp[][], to: PlanOp[][]) => {
@@ -451,22 +478,47 @@ export default function Planner() {
     return () => window.removeEventListener("pagehide", sendLast);
   }, [sendLast]);
 
-  // ---- the other phone: look every few seconds whether it has saved ----
+  // ---- the others who have the trip open: their changes come as they are saved ----
+  useEffect(() => {
+    if (!id || typeof EventSource === "undefined") return;
+    const es = new EventSource(`/api/planner/${id}/live`);
+    es.onopen = () => { live.current = true; };
+    // It opens again by itself, and then says how far the trip has come.
+    es.onerror = () => { live.current = false; };
+    es.addEventListener("rev", e => {
+      try { const r = (JSON.parse((e as MessageEvent).data) as { rev: number }).rev; if (planRef.current && idRef.current === id && r > rev.current) void catchUp(id); } catch { /* not for us */ }
+    });
+    es.addEventListener("change", e => {
+      let note: { rev: number; plan: Plan; ops: PlanOp[]; from: string };
+      try { note = JSON.parse((e as MessageEvent).data); } catch { return; }
+      if (idRef.current !== id || !planRef.current || note.from === me.current || !(note.rev > rev.current)) return;
+      // Ours are on their way: the copy they bring back has theirs in it, or we look once ours are saved.
+      if (sending.current || queue.current.length) { behind.current = true; return; }
+      const before = planRef.current;
+      rev.current = note.rev; setPlan(note.plan);
+      theirs.current(Array.isArray(note.ops) ? note.ops : [], before, note.plan);
+    });
+    // Back on the page (the phone was in the pocket): what happened meanwhile, at once.
+    const back = () => { if (!document.hidden) void catchUp(id); };
+    document.addEventListener("visibilitychange", back);
+    return () => { live.current = false; es.close(); document.removeEventListener("visibilitychange", back); };
+  }, [id, catchUp]);
+
+  // ---- and a look by ourselves: often while that stream is not open, seldom while it is ----
   useEffect(() => {
     if (!id) return;
+    let round = 0;
     const t = window.setInterval(async () => {
-      if (document.hidden || sending.current || queue.current.length) return;
+      round++;
+      if (document.hidden || sending.current || queue.current.length || (live.current && round % 5)) return;
       try {
         const r = await api<{ rev: number }>(`/api/planner/${id}?rev=1`);
         if (r.rev === rev.current || idRef.current !== id || queue.current.length) return;
-        const data = await api<{ rev: number; plan: Plan }>(`/api/planner/${id}`);
-        // A save of our own that went out meanwhile brings a newer copy back by itself.
-        if (idRef.current !== id || sending.current || data.rev <= rev.current) return;
-        rev.current = data.rev; setPlan(applyPlanOps(data.plan, queue.current));
+        await catchUp(id);
       } catch { /* next round */ }
     }, 4000);
     return () => window.clearInterval(t);
-  }, [id]);
+  }, [id, catchUp]);
 
   // ---- opening hours and crowd level, per park, for the whole trip ----
   const feedsKey = plan ? [plan.start, plan.end, ...[...new Set(plan.parks.map(p => p.feed).filter(Boolean))].sort()].join(" ") : "";

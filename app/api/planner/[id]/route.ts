@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isAdminRequest } from "@/app/lib/adminAuth";
 import { deletePlan, getPlan, planRev, savePlanOps } from "@/app/lib/tripPlanStore";
+import { tellPlan } from "@/app/lib/tripPlanLive";
 import type { PlanOp } from "@/app/lib/tripPlan";
 
 // GET    /api/planner/[id]           -> { id, rev, plan }
 // GET    /api/planner/[id]?rev=1     -> { rev }   (cheap: has the other phone saved?)
-// POST   /api/planner/[id] { ops }   -> { id, rev, plan }   the plan after the changes
+// POST   /api/planner/[id] { ops, from }   -> { id, rev, plan }   the plan after the changes; the others who have it open hear of it
 // DELETE /api/planner/[id]
 
 const NO_STORE = { headers: { "Cache-Control": "no-store" } };
@@ -41,6 +42,7 @@ export async function POST(req: NextRequest, ctx: Ctx) {
     const body = await req.json().catch(() => null);
     const ops: PlanOp[] = Array.isArray(body?.ops) ? body.ops.slice(0, 200) : [];
     const saved = await savePlanOps(id, ops);
+    if (saved && ops.length) tellPlan(id, { rev: saved.rev, plan: saved.plan, ops, from: typeof body?.from === "string" ? body.from.slice(0, 40) : "" });
     return saved ? NextResponse.json(saved, NO_STORE) : NextResponse.json({ error: "Not found" }, { status: 404 });
   } catch (error) {
     console.error("Planner save failed:", error);
