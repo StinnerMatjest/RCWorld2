@@ -1,38 +1,53 @@
-import { addDays, dayMonth, tripDays, weekday, type Plan, type PlanStay } from "./tripPlan";
+import { dayMonth, tripDays, weekday, type Plan, type TravelMode } from "./tripPlan";
+import type { Move, Period } from "./tripStays";
 
-// What a trip still lacks, worked out from the plan itself: a park without a day, a park day
-// without tickets, a move between two cities without a journey, a night without a bed. Nothing
-// is stored but the keys of the ones we ticked off (plan.done).
+// What is to do before a trip, worked out from the plan itself. Two kinds of lines:
+// what the plan lacks (a park without a day, a move between two cities without a journey, a night
+// without a stay), and what is to be booked: the tickets of every park we go to, every journey,
+// every stay. All of those are listed, always: this is where we verify that each is booked, by
+// ticking it off. Nothing is stored but the keys of the ones we ticked off (plan.done).
+//
+// Where we have to go is said by the cities of the trip (app/lib/tripStays.ts): the stays we
+// have entered. A stay is a line whether its hotel is filled in or not: it is ticked off when it
+// is booked.
 
 export type TodoGroup = "parks" | "tickets" | "transport" | "sleep" | "days";
 export type Todo = {
   key: string;
   group: TodoGroup;
+  /** The whole of it, as a sentence. */
   text: string;
-  /** A second, quieter part of the line: the day, the dates. */
-  sub?: string;
+  /** The thing itself, without the words around it: the park, the two ends of a journey, the city, the day. */
+  name: string;
+  /** The quiet part that goes with `name`: the day, the dates, the hotel. */
+  when?: string;
+  /** The plan lacks it (it is filled out in the plan); the others are things to get done. */
+  missing?: boolean;
+  /** How a journey is made. */
+  mode?: TravelMode;
   /** Where to go to deal with it. */
   date?: string;
   park?: string;
   stay?: string;
-  /** A journey that is missing altogether: what to add, and on which day. */
-  leg?: { date: string; from: string; to: string };
 };
 
 export const TODO_GROUPS: { key: TodoGroup; label: string }[] = [
   { key: "parks", label: "Parks" },
   { key: "tickets", label: "Tickets" },
-  { key: "transport", label: "Transport" },
-  { key: "sleep", label: "Where we sleep" },
+  { key: "transport", label: "Travel" },
+  { key: "sleep", label: "Stays" },
   { key: "days", label: "Days" },
 ];
 
 const on = (d: string) => `${weekday(d)} ${dayMonth(d)}`;
-const city = (s: PlanStay) => (s.city || s.name).trim();
-const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+const byDate = (a: Todo, b: Todo) => (a.date ?? "").localeCompare(b.date ?? "");
 
-/** `closed`: whether a park is known to be closed on a day (from the opening-hours feed). */
-export function planTodos(plan: Plan, closed?: (parkId: string, date: string) => boolean): Todo[] {
+/**
+ * `periods`, `moves`: the cities of the trip and the days we move between them (cityPeriods, tripMoves).
+ * `closed`: whether a park is known to be closed on a day (from the opening-hours feed).
+ */
+export function planTodos(plan: Plan, periods: Period[], moves: Move[], closed?: (parkId: string, date: string) => boolean): Todo[] {
   const out: Todo[] = [];
   const days = tripDays(plan);
   const visits: Record<string, string[]> = {};
@@ -40,51 +55,55 @@ export function planTodos(plan: Plan, closed?: (parkId: string, date: string) =>
 
   // parks
   for (const p of plan.parks) {
-    if (!visits[p.id]?.length) out.push({ key: `day:${p.id}`, group: "parks", text: `${p.name} has no day`, park: p.id });
-    else if (p.spare) out.push({ key: `spare:${p.id}`, group: "parks", text: `${p.name}: ${p.spare === 1 ? "a day is" : `${p.spare} days are`} not placed`, sub: `it has ${visits[p.id].map(on).join(" · ")}`, park: p.id });
+    if (!visits[p.id]?.length) out.push({ key: `day:${p.id}`, group: "parks", text: `${p.name} has no day`, name: p.name, when: "no day yet", missing: true, park: p.id });
+    else if (p.spare) out.push({ key: `spare:${p.id}`, group: "parks", text: `${p.name}: ${p.spare === 1 ? "a day is" : `${p.spare} days are`} not placed`, name: p.name, when: `${count(p.spare, "day", "days")} not placed`, missing: true, park: p.id });
   }
   for (const d of days) {
     const here = (plan.days[d] ?? []).filter(i => i.kind === "park");
-    for (const i of here) if (i.park && closed?.(i.park, d)) out.push({ key: `closed:${i.park}:${d}`, group: "parks", text: `${plan.parks.find(p => p.id === i.park)?.name ?? "The park"} is closed that day`, sub: on(d), date: d });
+    for (const i of here) if (i.park && closed?.(i.park, d)) {
+      const name = plan.parks.find(p => p.id === i.park)?.name ?? "The park";
+      out.push({ key: `closed:${i.park}:${d}`, group: "parks", text: `${name} is closed that day`, name, when: `closed ${on(d)}`, missing: true, date: d, park: i.park });
+    }
   }
 
-  // tickets: every park we go to
+  // tickets, in the order of the trip: every park we go to; the ones we have saved under the park are said
+  const tickets: Todo[] = [];
   for (const p of plan.parks) {
-    const when = visits[p.id];
-    if (when?.length && !p.tickets?.length && !p.ticketUrl) out.push({ key: `ticket:${p.id}`, group: "tickets", text: `Tickets for ${p.name}`, sub: when.map(on).join(" · "), date: when[0], park: p.id });
+    const when = visits[p.id], saved = (p.tickets?.length ?? 0) + (p.ticketUrl ? 1 : 0);
+    if (when?.length) tickets.push({ key: `ticket:${p.id}`, group: "tickets", text: `Tickets for ${p.name}`, name: p.name, when: `${when.map(on).join(" · ")}${saved ? ` · ${count(saved, "ticket", "tickets")} saved` : ""}`, date: when[0], park: p.id });
   }
+  out.push(...tickets.sort(byDate));
 
-  // transport: from one city we sleep in to the next, and every journey that is not booked
-  const stays = [...plan.stays].sort((a, b) => a.from.localeCompare(b.from));
-  for (let n = 1; n < stays.length; n++) {
-    const a = stays[n - 1], b = stays[n];
-    if (!city(a) || !city(b) || same(city(a), city(b))) continue;
-    const legs = [a.to, b.from].flatMap(d => (plan.days[d] ?? []).filter(i => i.kind === "travel"));
-    const there = legs.some(i => !i.to || same(i.to, city(b)) || i.to.toLowerCase().includes(city(b).toLowerCase()));
-    if (!there) out.push({ key: `leg:${a.id}>${b.id}`, group: "transport", text: `No transport from ${city(a)} to ${city(b)}`, sub: on(b.from), date: b.from, leg: { date: b.from, from: city(a), to: city(b) } });
+  // travel, in the order of the trip: getting there, from each city to the next, and home; and every journey, to book.
+  // A day out to a park far from the bed is not a move: it is said on the line of the trip only.
+  const travel: Todo[] = [];
+  for (const m of moves) {
+    if (m.done || m.kind === "trip") continue;
+    const text = m.kind === "arrive" ? (m.toPlace ? `No transport to ${m.toPlace}` : "No transport to get there")
+      : m.kind === "leave" ? (m.fromPlace ? `No transport home from ${m.fromPlace}` : "No transport home")
+      : `No transport from ${m.from} to ${m.to}`;
+    travel.push({ key: `leg:${m.key}`, group: "transport", text, name: `${m.from || "Home"} → ${m.to || "Home"}`, when: on(m.date), missing: true, date: m.date });
   }
   for (const d of days) for (const i of plan.days[d] ?? []) {
-    if (i.kind !== "travel" || !["train", "flight", "bus", "ferry"].includes(i.mode ?? "train") || i.url) continue;
+    // A journey has no booking of its own in the plan: the line is ticked off when it is booked.
+    if (i.kind !== "travel" || !["train", "flight", "bus", "ferry"].includes(i.mode ?? "train")) continue;
     const route = [i.from, i.to].filter(Boolean).join(" → ") || "the journey";
-    out.push({ key: `book:${i.id}`, group: "transport", text: `Book ${route}`, sub: `${on(d)}${i.dep ? ` · ${i.dep}` : " · no time yet"}`, date: d });
+    travel.push({ key: `book:${i.id}`, group: "transport", text: `Book ${route}`, name: route, when: `${on(d)}${i.dep ? ` · ${i.dep}` : ""}`, mode: i.mode ?? "train", date: d });
   }
+  out.push(...travel.sort(byDate));
 
-  // where we sleep: nights without a bed, beds without a booking
-  let gap: string | null = null;
-  const nights = days.slice(0, -1);
-  nights.forEach((d, n) => {
-    // A night on a plane needs no bed.
-    const bed = stays.some(s => s.from <= d && d < s.to) || (plan.days[d] ?? []).some(i => i.kind === "travel" && i.mode === "flight");
-    if (!bed && !gap) gap = d;
-    if (gap && (bed || n === nights.length - 1)) {
-      const last = bed ? d : addDays(d, 1);
-      out.push({ key: `bed:${gap}`, group: "sleep", text: "Nowhere to sleep", sub: `${dayMonth(gap)} – ${dayMonth(last)}`, date: gap });
-      gap = null;
-    }
-  });
-  for (const s of stays) if (!s.url && !s.name.trim()) out.push({ key: `stay:${s.id}`, group: "sleep", text: `Book a place in ${city(s) || "…"}`, sub: `${dayMonth(s.from)} – ${dayMonth(s.to)}`, stay: s.id, date: s.from });
+  // stays, in the order of the trip: the nights that have no stay yet (a night on a plane needs none), and every stay, to book
+  const sleep: Todo[] = [];
+  for (const p of periods) for (const g of p.gaps) {
+    sleep.push({ key: `bed:${g.from}`, group: "sleep", text: "No stay yet", name: "No stay yet", when: `${dayMonth(g.from)} – ${dayMonth(g.to)}`, missing: true, date: g.from });
+  }
+  for (const s of plan.stays) {
+    const town = s.city.trim(), place = s.name.trim(), dates = `${dayMonth(s.from)} – ${dayMonth(s.to)}`;
+    sleep.push({ key: `stay:${s.id}`, group: "sleep", text: `Book ${place || "a place"}${town ? ` in ${town}` : ""}`, name: town || place || "No city yet", when: town && place ? `${place} · ${dates}` : dates, stay: s.id, date: s.from });
+  }
+  out.push(...sleep.sort(byDate));
 
   // days with nothing on them
-  for (const d of days) if (!(plan.days[d] ?? []).length) out.push({ key: `empty:${d}`, group: "days", text: "Nothing planned", sub: on(d), date: d });
+  for (const d of days) if (!(plan.days[d] ?? []).length) out.push({ key: `empty:${d}`, group: "days", text: `Nothing planned on ${on(d)}`, name: on(d), when: "nothing planned", date: d });
   return out;
 }

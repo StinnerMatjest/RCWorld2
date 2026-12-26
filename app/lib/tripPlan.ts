@@ -45,6 +45,8 @@ export type PlanItem = {
   to?: string;
   dep?: string;
   arr?: string;
+  /** How long it takes, "HH:MM": a flight says it, as its two times are in two time zones. */
+  dur?: string;
   /** note: the line itself. park and travel: a remark under it. */
   text?: string;
   url?: string;
@@ -167,6 +169,7 @@ function cleanItemFields(src: Record<string, unknown>): Partial<PlanItem> {
   if ("to" in src) out.to = str(src.to, 120);
   if ("dep" in src) out.dep = time(src.dep);
   if ("arr" in src) out.arr = time(src.arr);
+  if ("dur" in src) out.dur = time(src.dur);
   if ("text" in src) out.text = str(src.text, 4000);
   if ("url" in src) out.url = url(src.url);
   return out;
@@ -484,10 +487,24 @@ export function asHours(minutes: number): string {
 
 // ---- words -----------------------------------------------------------------
 
-const fmt = (date: string, opts: Intl.DateTimeFormatOptions) => new Date(`${date}T12:00:00Z`).toLocaleDateString("en-GB", { timeZone: "UTC", ...opts });
-export const weekday = (date: string) => fmt(date, { weekday: "short" });
-export const dayMonth = (date: string) => fmt(date, { day: "numeric", month: "short" });
-export const longDate = (date: string) => fmt(date, { weekday: "long", day: "numeric", month: "long" });
+// The grids word a thousand dates at every draw, and making a formatter is the slow part of wording
+// one: so there is one formatter for each wording, and every date is worded once.
+const wording = (opts: Intl.DateTimeFormatOptions) => {
+  const f = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", ...opts }), said = new Map<string, string>();
+  return (date: string): string => {
+    let s = said.get(date);
+    if (s === undefined) {
+      const t = new Date(`${date}T12:00:00Z`);
+      s = Number.isNaN(t.getTime()) ? "Invalid Date" : f.format(t);
+      if (said.size > 4000) said.clear();
+      said.set(date, s);
+    }
+    return s;
+  };
+};
+export const weekday = wording({ weekday: "short" });
+export const dayMonth = wording({ day: "numeric", month: "short" });
+export const longDate = wording({ weekday: "long", day: "numeric", month: "long" });
 
 /** "Seoul → Gyeongju" for a leg, with whatever is known. */
 export function legLine(i: PlanItem): string {

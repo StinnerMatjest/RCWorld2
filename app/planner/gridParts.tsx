@@ -1,151 +1,259 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Plus } from "lucide-react";
-import { dayMonth, weekday, type Plan, type TravelMode } from "@/app/lib/tripPlan";
-import { isWeekend, MODE_ICON, SAT } from "./parts";
+import { useLayoutEffect, useRef } from "react";
+import { flushSync } from "react-dom";
+import { dayMonth, weekday, type Plan } from "@/app/lib/tripPlan";
+import { isWeekend, SAT } from "./parts";
 
-// What the two grids (Parks, Stays) are made of: the line of dates, the thin lines above the rows
-// (where we sleep, the journeys), the sweep with the mouse, and what moves.
+// What the grid of parks is made of: the line of dates, painting with the mouse, and what moves.
 
 export const LINE = "grid items-center gap-x-[2px]";
 export const SQ = "flex items-center justify-center rounded-[3px] leading-none tabular-nums outline outline-2 -outline-offset-2 outline-transparent transition-[background-color,outline-color,box-shadow] duration-150";
 const NAME = 172, END = 112;
-/** The first column holds the longest name whole, on a phone too; the last one the count. */
-export const gridCols = (n: number, cell = 27) => `minmax(${NAME}px, 200px) repeat(${n}, minmax(${cell}px, 1fr)) ${END}px`;
-export const gridMin = (n: number, cell = 27) => NAME + n * (cell + 2) + END;
+/** The first column holds the longest name whole, on a phone too; the last one the count (`end`: its width, 0 for a grid without one). */
+export const gridCols = (n: number, cell = 27, end = END) => `minmax(${NAME}px, 200px) repeat(${n}, minmax(${cell}px, 1fr))${end ? ` ${end}px` : ""}`;
+export const gridMin = (n: number, cell = 27, end = END) => NAME + n * (cell + 2) + end;
 /** Where a square stands: every square says so itself, so a label can lie over a run of them. */
 export const at = (i: number): React.CSSProperties => ({ gridColumn: i + 2, gridRow: 1 });
 export const NONE: ReadonlySet<string> = new Set<string>();
 
-/** What a journey line says on a day. */
-export type TravelCell = { modes: TravelMode[]; text: string; title: string };
-/** A move between two cities that has no journey yet. */
-export type MissingLeg = { from: string; to: string; title: string };
-
-// New squares pop, a changed count slides in; the day and the row under the mouse light up.
+// New squares pop; the day and the row under the mouse light up.
 export const gridCss = (n: number) => `
 @media (prefers-reduced-motion: no-preference) {
   @keyframes pg-pop { 0% { transform: scale(.5); opacity: .3 } 62% { transform: scale(1.12); opacity: 1 } 100% { transform: scale(1) } }
-  @keyframes pg-tick { 0% { transform: translateY(8px); opacity: 0 } 100% { transform: none; opacity: 1 } }
   .pg-pop { animation: pg-pop .28s cubic-bezier(.2,.9,.3,1) }
-  .pg-tick { animation: pg-tick .24s ease-out }
 }
 @media (hover: hover) {
   ${Array.from({ length: n }, (_, i) => `[data-grid]:has([data-c="${i}"]:hover) [data-c="${i}"]`).join(",")},
   [data-grid] [data-row]:hover [data-c] { background-image: linear-gradient(rgba(255,255,255,.1), rgba(255,255,255,.1)) }
   ${Array.from({ length: n }, (_, i) => `[data-grid]:has([data-c="${i}"]:hover) [data-head="${i}"] [data-num]`).join(",")} { color: #f8941e !important }
-}`;
-
-/** The width of the page a grid has, so a label is only written where it fits. */
-export function useWidth<T extends HTMLElement>(): [React.RefObject<T | null>, number] {
-  const ref = useRef<T | null>(null);
-  const [w, setW] = useState(0);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const ro = new ResizeObserver(() => setW(el.clientWidth));
-    ro.observe(el);
-    setW(el.clientWidth);
-    return () => ro.disconnect();
-  }, []);
-  return [ref, w];
 }
-/** How wide one day is, about. */
-export const cellWidth = (w: number, n: number, cell = 27) => {
-  if (!w || !n) return cell;
-  const total = Math.max(w, gridMin(n, cell)), gaps = (n + 1) * 2;
-  const name = Math.min(200, Math.max(NAME, total - n * cell - gaps - END));
-  return Math.max(cell, (total - name - END - gaps) / n);
-};
-/** About how wide a few words are in the small bold type of the grid. */
-export const textWidth = (s: string, px = 12) => s.length * px * 0.56 + 6;
+[data-grid] [data-pre] { transition: none !important }
+[data-grid] [data-pre="on"] { background: var(--row, #F8941E) !important; color: #0b1220 !important }
+[data-grid] [data-pre="off"] { background: rgba(255,255,255,.04) !important; color: transparent !important }
+[data-grid][data-carrying], [data-grid][data-carrying] * { cursor: grabbing !important }
+[data-grid] [data-held] { position: relative; z-index: 6; transform: translateX(var(--carry-x, 0px)); transition: none !important; animation: none !important; pointer-events: none }
+[data-grid] [data-held]::after { content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 8px; background: linear-gradient(rgba(0,0,0,.55), transparent); pointer-events: none }
+[data-grid][data-carrying="no"], [data-grid][data-carrying="no"] * { cursor: not-allowed !important }
+[data-grid][data-carrying="no"] [data-held] { opacity: .45 }
+[data-grid][data-carrying] [data-c] { pointer-events: none }
+[data-grid] [data-head][data-over] [data-num] { color: #f8941e !important }
+[data-grid] [data-held="back"] { transition: transform .16s ease-out !important }
+[data-grid] [data-row]:has([data-held]) [data-stayname] { visibility: hidden }
+[data-grid] [data-land] { display: none; grid-row: 1; height: 34px; z-index: 5; border-radius: 3px; pointer-events: none; background: color-mix(in srgb, var(--land) 22%, transparent); box-shadow: inset 0 0 0 2px var(--land) }
+[data-grid] [data-land][data-on] { display: block }
+[data-grid] [data-land][data-on="no"] { --land: #F87171 !important }`;
 
-// ---- the sweep: mouse down on a square, across the row, and up ----
+// ---- painting: mouse down on a square, across the days, and up; nothing is drawn again meanwhile ----
+//
+// The squares the mouse has covered are only marked (`data-pre`) and show the row's colour (the CSS
+// variable --row) at once. The plan changes once, when the mouse comes up. A square that cannot
+// change says so itself (`data-no`) and is passed over.
 
-/** A run of squares in one row while the mouse is held down: `on` is what they become. */
-export type Sweep = { row: string; on: boolean; from: number; to: number };
-
-export function useSweep(done: (row: string, a: number, b: number, on: boolean) => void) {
-  const [sweep, setSweep] = useState<Sweep | null>(null);
-  const live = useRef<Sweep | null>(null);
-  const mouse = useRef(false);
+/** `seen`: the mouse did it, so the squares were shown filled (or empty) already. */
+export function usePaint(root: React.RefObject<HTMLElement | null>, done: (row: string, a: number, b: number, on: boolean, seen: boolean) => void) {
   const cb = useRef(done); cb.current = done;
-  const begin = (row: string, i: number, on: boolean) => {
-    const s = { row, on, from: i, to: i };
-    live.current = s; setSweep(s);
-    const end = (e: PointerEvent) => {
-      window.removeEventListener("pointerup", end); window.removeEventListener("pointercancel", end);
-      const was = live.current;
-      live.current = null; setSweep(null);
-      // The click that follows the mouse coming up is ours already.
-      window.setTimeout(() => { mouse.current = false; }, 0);
-      if (was && e.type !== "pointercancel") cb.current(was.row, Math.min(was.from, was.to), Math.max(was.from, was.to), was.on);
-    };
-    window.addEventListener("pointerup", end); window.addEventListener("pointercancel", end);
-  };
+  /** True from mouse down until just after the click that follows it: that click is the sweep's own. */
+  const mouse = useRef(false);
   /** What a square needs to take part: `real` is whether it is filled now. */
   const square = (row: string, i: number, real: boolean) => ({
-    onPointerDown: (e: React.PointerEvent) => { if (e.pointerType === "touch" || e.button !== 0) return; mouse.current = true; begin(row, i, !real); },
-    onPointerEnter: () => { const s = live.current; if (s && s.to !== i) { const next = { ...s, to: i }; live.current = next; setSweep(next); } },
+    onPointerDown: (e: React.PointerEvent) => {
+      if (e.pointerType === "touch" || e.button !== 0) return;
+      const grid = root.current, line = e.currentTarget.closest<HTMLElement>("[data-row]");
+      if (!grid || !line) return;
+      mouse.current = true;
+      const on = !real;
+      let to = i, x = e.clientX, frame = 0, marked: HTMLElement[] = [];
+      let heads: { left: number; right: number }[] = [], scrolled = 0;
+      const measure = () => { heads = Array.from(grid.querySelectorAll<HTMLElement>("[data-head]")).map(h => { const r = h.getBoundingClientRect(); return { left: r.left, right: r.right }; }); scrolled = grid.scrollLeft; };
+      /** The day under the mouse, whichever row it is over; beside the grid, the nearest one. */
+      const dayAt = (px: number) => {
+        let best = i, gap = Infinity;
+        heads.forEach((h, n) => { const off = px < h.left ? h.left - px : px > h.right ? px - h.right : 0; if (off < gap) { gap = off; best = n; } });
+        return best;
+      };
+      const mark = () => {
+        for (const el of marked) delete el.dataset.pre;
+        marked = [];
+        for (let n = Math.min(i, to); n <= Math.max(i, to); n++) {
+          const el = line.querySelector<HTMLElement>(`[data-c="${n}"]`);
+          if (el && !el.dataset.no && (el.getAttribute("aria-pressed") === "true") !== on) { el.dataset.pre = on ? "on" : "off"; marked.push(el); }
+        }
+      };
+      const paint = () => {
+        frame = 0;
+        if (grid.scrollLeft !== scrolled) measure();
+        const now = dayAt(x);
+        if (now !== to) { to = now; mark(); }
+      };
+      const move = (ev: PointerEvent) => { x = ev.clientX; if (!frame) frame = requestAnimationFrame(paint); };
+      const end = (ev: PointerEvent) => {
+        window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", end); window.removeEventListener("pointercancel", end);
+        if (frame) cancelAnimationFrame(frame);
+        window.setTimeout(() => { mouse.current = false; }, 0);
+        if (ev.type !== "pointercancel") {
+          if (grid.scrollLeft !== scrolled) measure();
+          to = dayAt(ev.clientX);
+          // The plan is drawn with the new days before the marks come off: nothing blinks in between.
+          flushSync(() => cb.current(row, Math.min(i, to), Math.max(i, to), on, true));
+        }
+        for (const el of marked) delete el.dataset.pre;
+        delete grid.dataset.sweeping;
+      };
+      measure(); mark();
+      grid.dataset.sweeping = "1";
+      window.addEventListener("pointermove", move); window.addEventListener("pointerup", end); window.addEventListener("pointercancel", end);
+    },
     // A tap, or the keyboard: one square.
-    onClick: () => { if (!mouse.current) cb.current(row, i, i, !real); },
+    onClick: () => { if (!mouse.current) cb.current(row, i, i, !real, false); },
   });
-  const within = (i: number) => !!sweep && i >= Math.min(sweep.from, sweep.to) && i <= Math.max(sweep.from, sweep.to);
-  return { sweep, square, within };
+  return { square };
 }
 
-/** The squares that were filled while the page was open: they pop in. `key` lists the filled ones, joined by "|". */
-export function useFresh(key: string): ReadonlySet<string> {
-  const [fresh, setFresh] = useState<ReadonlySet<string>>(NONE);
+/**
+ * New squares pop in. It is done on the squares themselves once they are on the page, so the grid
+ * is not drawn a second time for it. `key` lists the filled ones ("p:park:date", "f:date"), joined
+ * by "|"; `skip` names the ones the mouse has just put there itself, which were seen already.
+ */
+export function usePop(root: React.RefObject<HTMLElement | null>, key: string, skip: React.MutableRefObject<ReadonlySet<string>>) {
   const seen = useRef<Set<string> | null>(null);
   useLayoutEffect(() => {
-    const now = new Set(key ? key.split("|") : []);
-    const prev = seen.current;
+    const now = new Set(key ? key.split("|") : []), prev = seen.current;
     seen.current = now;
-    if (!prev) return;
-    setFresh(old => {
-      const next = new Set([...old].filter(k => now.has(k)));
-      for (const k of now) if (!prev.has(k)) next.add(k);
-      return next.size === old.size && [...next].every(k => old.has(k)) ? old : next;
-    });
-  }, [key]);
-  return fresh;
+    const grid = root.current;
+    if (!prev || !grid || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    for (const k of now) {
+      if (prev.has(k) || skip.current.has(k)) continue;
+      const el = grid.querySelector<HTMLElement>(k.startsWith("f:") ? `[data-free="${k.slice(2)}"]` : `[data-cell="${k.slice(2)}"]`);
+      el?.animate([{ transform: "scale(.5)", opacity: 0.3 }, { transform: "scale(1.12)", opacity: 1, offset: 0.62 }, { transform: "scale(1)", opacity: 1 }], { duration: 280, easing: "cubic-bezier(.2,.9,.3,1)" });
+    }
+    skip.current = NONE;
+  }, [key, root, skip]);
 }
 
-/** How often each row's count has changed: a new number slides in. `key` is "id=label|id=label". */
-export function useTicks(key: string): Record<string, number> {
-  const [ticks, setTicks] = useState<Record<string, number>>({});
-  const counts = useRef<Map<string, string> | null>(null);
-  useLayoutEffect(() => {
-    const now = new Map(key.split("|").filter(Boolean).map(x => x.split("=") as [string, string]));
-    const prev = counts.current;
-    counts.current = now;
-    if (!prev) return;
-    const changed = [...now].filter(([k, v]) => prev.has(k) && prev.get(k) !== v).map(([k]) => k);
-    if (changed.length) setTicks(t => { const next = { ...t }; for (const k of changed) next[k] = (next[k] ?? 0) + 1; return next; });
-  }, [key]);
-  return ticks;
+// ---- carrying: mouse down on a filled square, along the days, and up ----
+//
+// The squares follow the mouse as they are. Nothing is drawn again while they are carried: the page
+// only moves them (the CSS variable --carry-x) and shows the place they would land in (the row's
+// `data-land` piece). So a carry is as smooth on a full grid as on an empty one.
+
+/** Where carried squares would land (`to`), and whether those days can take them. */
+export type Landing = { to: number[]; ok: boolean };
+
+export function useCarry(root: React.RefObject<HTMLElement | null>, where: (row: string, run: number[], by: number) => Landing, done: (row: string, run: number[], to: number[]) => void) {
+  /** True from the first move until just after the mouse comes up: the click that follows is not a click on the square. */
+  const carried = useRef(false);
+  const fn = useRef({ where, done }); fn.current = { where, done };
+  /** What a filled square needs to be carried. `runOf` says which squares come along; with Alt held, the one alone. */
+  const take = (row: string, i: number, runOf: (alone: boolean) => number[]) => (e: React.PointerEvent) => {
+    if (e.pointerType === "touch" || e.button !== 0) return;
+    const grid = root.current, line = e.currentTarget.closest<HTMLElement>("[data-row]");
+    if (!grid || !line) return;
+    const run = runOf(e.altKey), x0 = e.clientX;
+    let on = false, x = x0, frame = 0, shown: number | null = null, held: HTMLElement[] = [], mark: HTMLElement | null = null;
+    let heads: { left: number; right: number }[] = [], scrolled = 0, over: HTMLElement[] = [];
+    /** Where the days stand on the page; measured again if the grid was scrolled meanwhile. */
+    const measure = () => { heads = Array.from(grid.querySelectorAll<HTMLElement>("[data-head]")).map(h => { const r = h.getBoundingClientRect(); return { left: r.left, right: r.right }; }); scrolled = grid.scrollLeft; };
+    /** The day under the mouse; beside the grid, the nearest one. */
+    const dayAt = (px: number) => {
+      let best = i, gap = Infinity;
+      heads.forEach((h, n) => { const off = px < h.left ? h.left - px : px > h.right ? px - h.right : 0; if (off < gap) { gap = off; best = n; } });
+      return best;
+    };
+    /** The place they would land in: ringed in the park's colour, in red where there is no room. Nothing where they came from. */
+    const show = (land: Landing | null) => {
+      for (const h of over) delete h.dataset.over;
+      over = [];
+      if (land && land.to[0] === run[0]) land = null;
+      // Over days that cannot take them the squares fade, and the red place shows through.
+      if (on) grid.dataset.carrying = land && !land.ok ? "no" : "1";
+      if (!mark) return;
+      if (!land) { delete mark.dataset.on; return; }
+      mark.style.gridColumn = `${land.to[0] + 2} / span ${land.to.length}`;
+      mark.dataset.on = land.ok ? "yes" : "no";
+      // The dates they would land on light up, as a date does under the mouse.
+      over = land.to.map(n => grid.querySelector<HTMLElement>(`[data-head="${n}"]`)).filter((h): h is HTMLElement => !!h);
+      for (const h of over) h.dataset.over = "1";
+    };
+    const paint = () => {
+      frame = 0;
+      if (grid.scrollLeft !== scrolled) measure();
+      // Whole pixels: squares side by side stay one piece, with no hairline between them.
+      grid.style.setProperty("--carry-x", `${Math.round(x - x0)}px`);
+      const now = dayAt(x);
+      if (now !== shown) { shown = now; show(fn.current.where(row, run, now - i)); }
+    };
+    const lift = () => {
+      on = true; carried.current = true;
+      measure();
+      held = run.map(n => line.querySelector<HTMLElement>(`[data-c="${n}"]`)).filter((el): el is HTMLElement => !!el);
+      for (const el of held) el.dataset.held = "1";
+      mark = line.querySelector<HTMLElement>("[data-land]");
+      grid.dataset.carrying = "1";
+    };
+    const letGo = () => {
+      for (const el of held) delete el.dataset.held;
+      if (!grid.dataset.carrying) grid.style.removeProperty("--carry-x");
+    };
+    const move = (ev: PointerEvent) => {
+      x = ev.clientX;
+      // A few pixels of play: a click with an unsteady hand is still a click.
+      if (!on) { if (Math.abs(x - x0) < 4) return; lift(); }
+      if (!frame) frame = requestAnimationFrame(paint);
+    };
+    const end = (ev: PointerEvent) => {
+      window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", end); window.removeEventListener("pointercancel", end);
+      if (frame) cancelAnimationFrame(frame);
+      if (!on) return;
+      window.setTimeout(() => { carried.current = false; }, 0);
+      if (grid.scrollLeft !== scrolled) measure();
+      const land = ev.type === "pointercancel" ? null : fn.current.where(row, run, dayAt(ev.clientX) - i);
+      show(null);
+      delete grid.dataset.carrying;
+      if (land?.ok && heads[land.to[0]] && heads[run[0]]) {
+        // They sit in their new place while the plan is drawn again, and are let go in the same breath.
+        grid.style.setProperty("--carry-x", `${heads[land.to[0]].left - heads[run[0]].left}px`);
+        flushSync(() => fn.current.done(row, run, land.to));
+        letGo();
+      } else {
+        // No room, or let go where they were taken: they slide back.
+        for (const el of held) el.dataset.held = "back";
+        grid.style.setProperty("--carry-x", "0px");
+        window.setTimeout(letGo, 170);
+      }
+    };
+    window.addEventListener("pointermove", move); window.addEventListener("pointerup", end); window.addEventListener("pointercancel", end);
+  };
+  return { take, carried };
 }
 
-/** Rows glide to their new place when their order changes. Returns what each row hands its element to. */
+/**
+ * Rows glide to their new place when their order changes. Returns what each row hands its element to.
+ *
+ * Where a row stands is measured from the first line of the grid, and again after every draw: so
+ * only a change of order moves rows, and only the rows that changed place. What happens above the
+ * grid (the page still loading, a panel opening) or between its lines moves nothing.
+ */
 export function useGlide(order: string) {
   const els = useRef(new Map<string, HTMLDivElement>());
   const tops = useRef(new Map<string, number>());
+  const last = useRef<string | null>(null);
   useLayoutEffect(() => {
-    const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const changed = last.current !== null && last.current !== order;
+    last.current = order;
+    const calm = !changed || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    // Rows that only follow along (everything under a row that left moves up by its height) glide too: by that much, no more.
     const gone = new Set(tops.current.keys());
     for (const [id, el] of els.current) {
-      const top = el.offsetTop, was = tops.current.get(id);
+      const head = el.parentElement?.firstElementChild;
+      const top = el.offsetTop - (head instanceof HTMLElement ? head.offsetTop : 0), was = tops.current.get(id);
       tops.current.set(id, top); gone.delete(id);
       if (!calm && was !== undefined && was !== top) el.animate([{ transform: `translateY(${was - top}px)` }, { transform: "none" }], { duration: 360, easing: "cubic-bezier(.2,.8,.2,1)" });
     }
     for (const id of gone) tops.current.delete(id);
-  }, [order]);
+  });
   return (id: string) => (el: HTMLDivElement | null) => { if (el) els.current.set(id, el); else els.current.delete(id); };
 }
-
-export const Count = ({ tick, children }: { tick?: number; children: React.ReactNode }) => <span key={tick ?? 0} className={`inline-block ${tick ? "pg-tick" : ""}`}>{children}</span>;
 
 // ---- the line of dates: a click on one opens that day's notes ----
 
@@ -166,60 +274,6 @@ export function GridHead({ plan, days, cols, corner, noted, openDay, onDay }: {
             {/* a day with notes carries a dot */}
             <i data-noted={noted.has(d) ? "1" : undefined} className={`mt-[3px] h-[4px] w-[4px] rounded-full ${noted.has(d) ? "bg-brand" : ""}`} />
           </button>
-        );
-      })}
-    </div>
-  );
-}
-
-const LABEL = "sticky left-0 z-10 flex items-center self-stretch bg-[#0f172a] pl-[28px] pr-2 text-left text-[13px] font-semibold";
-
-// ---- the journeys, day by day: a picture of how we travel, and for how long ----
-
-export function TravelLine({ days, cols, tall = false, travel, missing, onDay, onLeg }: {
-  days: string[]; cols: string; tall?: boolean; travel: Record<string, TravelCell>; missing: Record<string, MissingLeg>;
-  onDay: (date: string) => void; onLeg: (date: string, from: string, to: string) => void;
-}) {
-  const h = tall ? "h-[34px]" : "h-[22px]";
-  return (
-    <div data-travelrow data-row className={`${LINE} mt-[3px]`} style={{ gridTemplateColumns: cols }}>
-      <div className={`${LABEL} ${h}`} style={{ color: "#b298fc", gridColumn: 1, gridRow: 1 }}>Travel</div>
-      {days.map((d, i) => {
-        const t = travel[d], m = missing[d];
-        if (!t && m) return (
-          <button key={d} type="button" data-c={i} data-leg={d} title={m.title} onClick={() => onLeg(d, m.from, m.to)} style={at(i)}
-            className={`${SQ} ${h} border border-dashed border-[#F87171] text-[#F87171] hover:outline-white/60 cursor-pointer`}><Plus size={13} strokeWidth={3} /></button>
-        );
-        return (
-          <button key={d} type="button" data-c={i} data-travel={t ? d : undefined} title={t?.title ?? `${weekday(d)} ${dayMonth(d)}`} onClick={() => onDay(d)}
-            className={`${SQ} ${h} flex-col gap-[3px] hover:outline-white/60 cursor-pointer`} style={{ ...at(i), background: t ? "color-mix(in srgb, #A78BFA 26%, #0f172a)" : "rgba(255,255,255,0.025)", color: "#d6c8ff" }}>
-            {t && <span className="flex items-center gap-[3px]">{t.modes.slice(0, 2).map((mode, n) => { const Icon = MODE_ICON[mode]; return <Icon key={n} size={tall ? 14 : 13} strokeWidth={2.25} />; })}</span>}
-            {t && tall && t.text && <span className="text-[9.5px] font-bold leading-none text-white">{t.text}</span>}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-// ---- where we sleep, as a thin strip: nights in the same city read as one piece ----
-
-export type Night = { city: string; color: string } | null;
-
-export function CityBand({ days, cols, nights, cell, onClick }: { days: string[]; cols: string; nights: Night[]; cell: number; onClick: () => void }) {
-  const runs: { from: number; to: number; night: Night }[] = [];
-  nights.forEach((n, i) => { const last = runs[runs.length - 1]; if (last && last.night?.city === n?.city && (last.night === null) === (n === null)) last.to = i; else runs.push({ from: i, to: i, night: n }); });
-  return (
-    <div data-cityband className={`${LINE} mt-[2px]`} style={{ gridTemplateColumns: cols }}>
-      <button type="button" onClick={onClick} className={`${LABEL} h-[18px] text-[#9aabc2] transition-colors hover:text-white cursor-pointer`} style={{ gridColumn: 1, gridRow: 1 }}>Stays</button>
-      {runs.map(r => {
-        const span = r.to - r.from + 1, place: React.CSSProperties = { gridColumn: `${r.from + 2} / span ${span}`, gridRow: 1 };
-        if (!r.night) return <div key={r.from} style={place} />;
-        const fits = textWidth(r.night.city, 11) <= span * (cell + 2) - 2;
-        return (
-          <button key={r.from} type="button" data-city={r.night.city} title={`${r.night.city} · ${span} ${span === 1 ? "night" : "nights"} from ${weekday(days[r.from])} ${dayMonth(days[r.from])}`} onClick={onClick}
-            className="flex h-[18px] items-center justify-center whitespace-nowrap rounded-[3px] text-[11px] font-bold leading-none cursor-pointer"
-            style={{ ...place, background: `color-mix(in srgb, ${r.night.color} 24%, #0f172a)`, color: r.night.color }}>{fits ? r.night.city : ""}</button>
         );
       })}
     </div>
