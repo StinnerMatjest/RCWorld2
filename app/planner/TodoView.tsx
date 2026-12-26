@@ -15,12 +15,14 @@ import { PURPLE } from "./Travels";
 //
 // A line is the thing itself (the park, the two ends of a journey, the city) behind a picture of
 // what it is: the park's number, how we travel, a bed in the city's colour. What the plan lacks is
-// red, behind a red plus. A click on a line goes to where it is dealt with. A group says how many
-// of its lines are left.
+// red, behind a red plus, and stands first. A click on a line goes to where it is dealt with. A
+// group says how many of its lines are left. A line that is ticked stays where it is while the page
+// is open. A park with a ticket saved under it is ticked off by
+// that: its tick goes to the park, where the ticket is.
 
 const Tick = ({ on, onClick, label }: { on: boolean; onClick: () => void; label: string }) => (
   <button type="button" role="checkbox" aria-checked={on} aria-label={label} onClick={onClick}
-    className={`flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-[4px] border-2 transition-colors cursor-pointer ${on ? "border-brand bg-brand text-[#0b1220]" : "border-[#5b6f8d] text-transparent hover:border-brand-light"}`}>
+    className={`relative flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-[4px] border-2 transition-colors cursor-pointer before:absolute before:-inset-[10px] before:content-[''] ${on ? "border-brand bg-brand text-[#0b1220]" : "border-[#5b6f8d] text-transparent hover:border-brand-light"}`}>
     <Check size={15} strokeWidth={3.5} />
   </button>
 );
@@ -35,7 +37,10 @@ export default function TodoView({ plan, todos, periods, hue, badge, dispatch, o
 }) {
   const [text, setText] = useState("");
   const add = () => { if (text.trim()) dispatch({ t: "addTodo", todo: { id: newId(), text: text.trim() } }); setText(""); };
-  const done = (t: Todo) => plan.done.includes(t.key);
+  const done = (t: Todo) => !!t.auto || plan.done.includes(t.key);
+  // A line that is ticked stays where it stands, struck through, so a second click takes the tick
+  // back: what was dealt with when the page was opened stands last, and the rest keeps its place.
+  const [last] = useState(() => new Set(todos.filter(done).map(t => t.key)));
   const head = "text-xl font-black tracking-[-0.4px] text-white";
   const rows = `mt-3 border-t ${HAIR}`;
 
@@ -51,12 +56,12 @@ export default function TodoView({ plan, todos, periods, hue, badge, dispatch, o
     const off = done(t), red = !!t.missing && !off;
     return (
       <div key={t.key} data-todo={t.key} data-done={off ? "1" : "0"} className={`flex min-h-[42px] items-center gap-3 border-b ${HAIR} py-1`}>
-        <Tick on={off} label={t.text} onClick={() => dispatch({ t: "setDone", key: t.key, on: !off })} />
+        <Tick on={off} label={t.text} onClick={() => (t.auto ? onGo(t) : dispatch({ t: "setDone", key: t.key, on: !off }))} />
         <button type="button" onClick={() => onGo(t)} className={`group/go flex min-w-0 flex-1 items-center gap-2.5 text-left cursor-pointer ${off ? "opacity-50" : ""}`}>
           <span className="flex w-[22px] shrink-0 justify-center">{mark(t)}</span>
           <span className="flex min-w-0 flex-wrap items-baseline gap-x-2.5">
             <b className={`transition-colors ${off ? "text-[#9aabc2] line-through" : red ? "" : "text-white group-hover/go:text-brand-light"}`} style={red ? { color: RED } : undefined}>{t.name}</b>
-            {t.when && <span className="text-[13px] tabular-nums" style={{ color: MUTED }}>{t.when}</span>}
+            {t.when && <span className="text-[13px] tabular-nums" style={{ color: red ? RED : MUTED }}>{t.when}</span>}
           </span>
         </button>
       </div>
@@ -89,8 +94,8 @@ export default function TodoView({ plan, todos, periods, hue, badge, dispatch, o
         return list.length > 0 && (
           <section key={g.key} data-todogroup={g.key} className="break-inside-avoid pt-8">
             <h2 className={head}>{g.label}{left > 0 && <span className="ml-2.5 text-brand-light tabular-nums">{left}</span>}</h2>
-            {/* what is dealt with stands last */}
-            <div className={rows}>{[...list.filter(t => !done(t)), ...list.filter(done)].map(line)}</div>
+            {/* what was dealt with when the page was opened stands last */}
+            <div className={rows}>{[...list.filter(t => !last.has(t.key)), ...list.filter(t => last.has(t.key))].map(line)}</div>
           </section>
         );
       })}

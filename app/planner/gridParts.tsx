@@ -2,8 +2,8 @@
 
 import { useLayoutEffect, useRef } from "react";
 import { flushSync } from "react-dom";
-import { dayMonth, weekday, type Plan } from "@/app/lib/tripPlan";
-import { isWeekend, SAT } from "./parts";
+import { dayMonth, weekday, type Plan, type TravelMode } from "@/app/lib/tripPlan";
+import { isWeekend, MODE_ICON, SAT } from "./parts";
 
 // What the grid of parks is made of: the line of dates, painting with the mouse, and what moves.
 
@@ -16,8 +16,11 @@ export const gridMin = (n: number, cell = 27, end = END) => NAME + n * (cell + 2
 /** Where a square stands: every square says so itself, so a label can lie over a run of them. */
 export const at = (i: number): React.CSSProperties => ({ gridColumn: i + 2, gridRow: 1 });
 export const NONE: ReadonlySet<string> = new Set<string>();
+/** How far the days are scrolled sideways: the lines scroll in a box of their own, under the dates. */
+const scrollX = (grid: HTMLElement) => (grid.querySelector<HTMLElement>("[data-scroll]") ?? grid).scrollLeft;
 
-// New squares pop; the day and the row under the mouse light up.
+// New squares pop; the day and the row under the mouse light up. A padlock that is open shows only
+// on the line under the mouse (where there is no mouse, always).
 export const gridCss = (n: number) => `
 @media (prefers-reduced-motion: no-preference) {
   @keyframes pg-pop { 0% { transform: scale(.5); opacity: .3 } 62% { transform: scale(1.12); opacity: 1 } 100% { transform: scale(1) } }
@@ -28,6 +31,11 @@ export const gridCss = (n: number) => `
   [data-grid] [data-row]:hover [data-c] { background-image: linear-gradient(rgba(255,255,255,.1), rgba(255,255,255,.1)) }
   ${Array.from({ length: n }, (_, i) => `[data-grid]:has([data-c="${i}"]:hover) [data-head="${i}"] [data-num]`).join(",")} { color: #f8941e !important }
 }
+[data-grid] [data-lock] { transition: opacity .15s, color .15s }
+@media (hover: hover) {
+  [data-grid] [data-lock][aria-pressed="false"] { opacity: 0 }
+  [data-grid] [data-row]:hover [data-lock], [data-grid] [data-lock]:focus-visible { opacity: 1 }
+}
 [data-grid] [data-pre] { transition: none !important }
 [data-grid] [data-pre="on"] { background: var(--row, #F8941E) !important; color: #0b1220 !important }
 [data-grid] [data-pre="off"] { background: rgba(255,255,255,.04) !important; color: transparent !important }
@@ -35,14 +43,17 @@ export const gridCss = (n: number) => `
 [data-grid] [data-held] { position: relative; z-index: 6; transform: translateX(var(--carry-x, 0px)); transition: none !important; animation: none !important; pointer-events: none }
 [data-grid] [data-held]::after { content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 8px; background: linear-gradient(rgba(0,0,0,.55), transparent); pointer-events: none }
 [data-grid][data-carrying="no"], [data-grid][data-carrying="no"] * { cursor: not-allowed !important }
-[data-grid][data-carrying="no"] [data-held] { opacity: .45 }
+[data-grid][data-carrying="no"] [data-held], [data-grid][data-carrying="off"] [data-held] { opacity: .45 }
 [data-grid][data-carrying] [data-c] { pointer-events: none }
 [data-grid] [data-head][data-over] [data-num] { color: #f8941e !important }
 [data-grid] [data-held="back"] { transition: transform .16s ease-out !important }
 [data-grid] [data-row]:has([data-held]) [data-stayname] { visibility: hidden }
 [data-grid] [data-land] { display: none; grid-row: 1; height: 34px; z-index: 5; border-radius: 3px; pointer-events: none; background: color-mix(in srgb, var(--land) 22%, transparent); box-shadow: inset 0 0 0 2px var(--land) }
 [data-grid] [data-land][data-on] { display: block }
-[data-grid] [data-land][data-on="no"] { --land: #F87171 !important }`;
+[data-grid] [data-land][data-on="no"] { --land: #F87171 !important }
+[data-grid] [data-readout] { display: none }
+[data-grid] [data-row][data-reading] [data-readout] { display: block }
+[data-grid] [data-row][data-reading] [data-count], [data-grid] [data-row][data-reading] [data-lock] { display: none !important }`;
 
 // ---- painting: mouse down on a square, across the days, and up; nothing is drawn again meanwhile ----
 //
@@ -65,7 +76,7 @@ export function usePaint(root: React.RefObject<HTMLElement | null>, done: (row: 
       const on = !real;
       let to = i, x = e.clientX, frame = 0, marked: HTMLElement[] = [];
       let heads: { left: number; right: number }[] = [], scrolled = 0;
-      const measure = () => { heads = Array.from(grid.querySelectorAll<HTMLElement>("[data-head]")).map(h => { const r = h.getBoundingClientRect(); return { left: r.left, right: r.right }; }); scrolled = grid.scrollLeft; };
+      const measure = () => { heads = Array.from(grid.querySelectorAll<HTMLElement>("[data-head]")).map(h => { const r = h.getBoundingClientRect(); return { left: r.left, right: r.right }; }); scrolled = scrollX(grid); };
       /** The day under the mouse, whichever row it is over; beside the grid, the nearest one. */
       const dayAt = (px: number) => {
         let best = i, gap = Infinity;
@@ -82,7 +93,7 @@ export function usePaint(root: React.RefObject<HTMLElement | null>, done: (row: 
       };
       const paint = () => {
         frame = 0;
-        if (grid.scrollLeft !== scrolled) measure();
+        if (scrollX(grid) !== scrolled) measure();
         const now = dayAt(x);
         if (now !== to) { to = now; mark(); }
       };
@@ -92,7 +103,7 @@ export function usePaint(root: React.RefObject<HTMLElement | null>, done: (row: 
         if (frame) cancelAnimationFrame(frame);
         window.setTimeout(() => { mouse.current = false; }, 0);
         if (ev.type !== "pointercancel") {
-          if (grid.scrollLeft !== scrolled) measure();
+          if (scrollX(grid) !== scrolled) measure();
           to = dayAt(ev.clientX);
           // The plan is drawn with the new days before the marks come off: nothing blinks in between.
           flushSync(() => cb.current(row, Math.min(i, to), Math.max(i, to), on, true));
@@ -136,9 +147,15 @@ export function usePop(root: React.RefObject<HTMLElement | null>, key: string, s
 // The squares follow the mouse as they are. Nothing is drawn again while they are carried: the page
 // only moves them (the CSS variable --carry-x) and shows the place they would land in (the row's
 // `data-land` piece). So a carry is as smooth on a full grid as on an empty one.
+//
+// A carry can be dropped: Esc, or letting go well above or under the line, and the squares slide
+// back to where they were.
 
 /** Where carried squares would land (`to`), and whether those days can take them. */
 export type Landing = { to: number[]; ok: boolean };
+
+/** How far above or under its line (px) the mouse lets a carry go without moving anything. */
+const AWAY = 64;
 
 export function useCarry(root: React.RefObject<HTMLElement | null>, where: (row: string, run: number[], by: number) => Landing, done: (row: string, run: number[], to: number[]) => void) {
   /** True from the first move until just after the mouse comes up: the click that follows is not a click on the square. */
@@ -150,10 +167,13 @@ export function useCarry(root: React.RefObject<HTMLElement | null>, where: (row:
     const grid = root.current, line = e.currentTarget.closest<HTMLElement>("[data-row]");
     if (!grid || !line) return;
     const run = runOf(e.altKey), x0 = e.clientX;
-    let on = false, x = x0, frame = 0, shown: number | null = null, held: HTMLElement[] = [], mark: HTMLElement | null = null;
+    let on = false, x = x0, y = e.clientY, frame = 0, shown: number | null = null, held: HTMLElement[] = [], mark: HTMLElement | null = null;
+    /** `away`: the mouse is well off the line. `dead`: Esc was pressed. */
+    let away = false, dead = false;
+    const off = () => { const r = line.getBoundingClientRect(); return y < r.top - AWAY || y > r.bottom + AWAY; };
     let heads: { left: number; right: number }[] = [], scrolled = 0, over: HTMLElement[] = [];
     /** Where the days stand on the page; measured again if the grid was scrolled meanwhile. */
-    const measure = () => { heads = Array.from(grid.querySelectorAll<HTMLElement>("[data-head]")).map(h => { const r = h.getBoundingClientRect(); return { left: r.left, right: r.right }; }); scrolled = grid.scrollLeft; };
+    const measure = () => { heads = Array.from(grid.querySelectorAll<HTMLElement>("[data-head]")).map(h => { const r = h.getBoundingClientRect(); return { left: r.left, right: r.right }; }); scrolled = scrollX(grid); };
     /** The day under the mouse; beside the grid, the nearest one. */
     const dayAt = (px: number) => {
       let best = i, gap = Infinity;
@@ -177,9 +197,12 @@ export function useCarry(root: React.RefObject<HTMLElement | null>, where: (row:
     };
     const paint = () => {
       frame = 0;
-      if (grid.scrollLeft !== scrolled) measure();
+      if (scrollX(grid) !== scrolled) measure();
       // Whole pixels: squares side by side stay one piece, with no hairline between them.
       grid.style.setProperty("--carry-x", `${Math.round(x - x0)}px`);
+      // Well off the line: no place to land is shown, the squares fade. Let go here, they go back.
+      if (off()) { if (!away) { away = true; shown = null; show(null); grid.dataset.carrying = "off"; } return; }
+      away = false;
       const now = dayAt(x);
       if (now !== shown) { shown = now; show(fn.current.where(row, run, now - i)); }
     };
@@ -190,13 +213,30 @@ export function useCarry(root: React.RefObject<HTMLElement | null>, where: (row:
       for (const el of held) el.dataset.held = "1";
       mark = line.querySelector<HTMLElement>("[data-land]");
       grid.dataset.carrying = "1";
+      window.addEventListener("keydown", key, true);
+    };
+    /** No room, dropped, or let go where they were taken: they slide back. */
+    const back = () => {
+      show(null);
+      delete grid.dataset.carrying;
+      for (const el of held) el.dataset.held = "back";
+      grid.style.setProperty("--carry-x", "0px");
+      window.setTimeout(letGo, 170);
+    };
+    const key = (ev: KeyboardEvent) => {
+      if (ev.key !== "Escape" || dead) return;
+      ev.stopPropagation(); ev.preventDefault();
+      dead = true;
+      if (frame) { cancelAnimationFrame(frame); frame = 0; }
+      back();
     };
     const letGo = () => {
       for (const el of held) delete el.dataset.held;
       if (!grid.dataset.carrying) grid.style.removeProperty("--carry-x");
     };
     const move = (ev: PointerEvent) => {
-      x = ev.clientX;
+      if (dead) return;
+      x = ev.clientX; y = ev.clientY;
       // A few pixels of play: a click with an unsteady hand is still a click.
       if (!on) { if (Math.abs(x - x0) < 4) return; lift(); }
       if (!frame) frame = requestAnimationFrame(paint);
@@ -205,22 +245,20 @@ export function useCarry(root: React.RefObject<HTMLElement | null>, where: (row:
       window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", end); window.removeEventListener("pointercancel", end);
       if (frame) cancelAnimationFrame(frame);
       if (!on) return;
+      window.removeEventListener("keydown", key, true);
       window.setTimeout(() => { carried.current = false; }, 0);
-      if (grid.scrollLeft !== scrolled) measure();
-      const land = ev.type === "pointercancel" ? null : fn.current.where(row, run, dayAt(ev.clientX) - i);
-      show(null);
-      delete grid.dataset.carrying;
+      if (dead) return;
+      x = ev.clientX; y = ev.clientY;
+      if (scrollX(grid) !== scrolled) measure();
+      const land = ev.type === "pointercancel" || off() ? null : fn.current.where(row, run, dayAt(ev.clientX) - i);
       if (land?.ok && heads[land.to[0]] && heads[run[0]]) {
+        show(null);
+        delete grid.dataset.carrying;
         // They sit in their new place while the plan is drawn again, and are let go in the same breath.
         grid.style.setProperty("--carry-x", `${heads[land.to[0]].left - heads[run[0]].left}px`);
         flushSync(() => fn.current.done(row, run, land.to));
         letGo();
-      } else {
-        // No room, or let go where they were taken: they slide back.
-        for (const el of held) el.dataset.held = "back";
-        grid.style.setProperty("--carry-x", "0px");
-        window.setTimeout(letGo, 170);
-      }
+      } else back();
     };
     window.addEventListener("pointermove", move); window.addEventListener("pointerup", end); window.addEventListener("pointercancel", end);
   };
@@ -255,20 +293,24 @@ export function useGlide(order: string) {
   return (id: string) => (el: HTMLDivElement | null) => { if (el) els.current.set(id, el); else els.current.delete(id); };
 }
 
-// ---- the line of dates: a click on one opens that day's notes ----
+// ---- the line of dates: a click on one opens that day's notes; a day we travel carries how ----
 
-export function GridHead({ plan, days, cols, corner, noted, openDay, onDay }: {
-  plan: Plan; days: string[]; cols: string; corner?: React.ReactNode; noted: ReadonlySet<string>; openDay: string | null; onDay: (date: string) => void;
+export function GridHead({ plan, days, cols, corner, noted, travel, openDay, onDay }: {
+  plan: Plan; days: string[]; cols: string; corner?: React.ReactNode; noted: ReadonlySet<string>; travel?: Readonly<Record<string, TravelMode>>; openDay: string | null; onDay: (date: string) => void;
 }) {
   return (
     <div className={LINE} style={{ gridTemplateColumns: cols }}>
       <div className="sticky left-0 z-10 flex flex-wrap content-end items-end gap-x-3 self-stretch bg-[#0f172a] pb-[7px] text-[12.5px] font-bold leading-[1.35]" style={{ gridColumn: 1, gridRow: 1 }}>{corner}</div>
       {days.map((d, i) => {
         const we = isWeekend(d);
+        const Mode = travel?.[d] ? MODE_ICON[travel[d]] : null;
         return (
-          <button key={d} type="button" data-head={i} data-c={i} data-date={d} aria-expanded={openDay === d} onClick={() => onDay(d)} title={`Notes for ${weekday(d)} ${dayMonth(d)}`} style={at(i)}
+          <button key={d} type="button" data-head={i} data-c={i} data-date={d} data-opens="day" aria-expanded={openDay === d} onClick={() => onDay(d)} title={`Notes for ${weekday(d)} ${dayMonth(d)}`} style={at(i)}
             className={`flex flex-col items-center rounded-[3px] pb-[3px] pt-1 leading-none cursor-pointer ${openDay === d ? "bg-[#2a3f5f]" : we ? "bg-[#192b45]" : ""}`}>
-            <span className="h-[11px] text-[9.5px] text-[#9aabc2]">{d === plan.start || d.endsWith("-01") ? dayMonth(d).split(" ")[1] : ""}</span>
+            <span className="flex h-[12px] items-center gap-[3px] text-[9.5px] text-[#9aabc2]">
+              {d === plan.start || d.endsWith("-01") ? dayMonth(d).split(" ")[1] : ""}
+              {Mode && <Mode data-travel={travel?.[d]} size={12} strokeWidth={2.4} className="shrink-0 text-[#b298fc]" />}
+            </span>
             <span className={`text-[10px] ${we ? "font-black uppercase" : "text-[#9aabc2]"}`} style={we ? { color: SAT } : undefined}>{weekday(d).slice(0, 2)}</span>
             <span data-num className="mt-[3px] text-[13px] font-black tabular-nums transition-colors" style={openDay === d ? { color: "#f8941e" } : { color: we ? SAT : "#FFFFFF" }}>{Number(d.slice(8))}</span>
             {/* a day with notes carries a dot */}

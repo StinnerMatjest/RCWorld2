@@ -9,7 +9,10 @@ import type { Move, Period } from "./tripStays";
 //
 // Where we have to go is said by the cities of the trip (app/lib/tripStays.ts): the stays we
 // have entered. A stay is a line whether its hotel is filled in or not: it is ticked off when it
-// is booked.
+// is booked. One that has no place yet is something the plan lacks.
+//
+// What the plan lacks stands first in its group. A park whose ticket is saved under it is dealt
+// with by that (`auto`): its line is ticked off by itself.
 
 export type TodoGroup = "parks" | "tickets" | "transport" | "sleep" | "days";
 export type Todo = {
@@ -23,6 +26,8 @@ export type Todo = {
   when?: string;
   /** The plan lacks it (it is filled out in the plan); the others are things to get done. */
   missing?: boolean;
+  /** What the plan holds deals with it (a ticket is saved under the park): it is ticked off by itself. */
+  auto?: boolean;
   /** How a journey is made. */
   mode?: TravelMode;
   /** Where to go to deal with it. */
@@ -42,6 +47,8 @@ export const TODO_GROUPS: { key: TodoGroup; label: string }[] = [
 const on = (d: string) => `${weekday(d)} ${dayMonth(d)}`;
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 const byDate = (a: Todo, b: Todo) => (a.date ?? "").localeCompare(b.date ?? "");
+/** What the plan lacks first, then in the order of the trip. */
+const lacksFirst = (a: Todo, b: Todo) => Number(!a.missing) - Number(!b.missing) || byDate(a, b);
 
 /**
  * `periods`, `moves`: the cities of the trip and the days we move between them (cityPeriods, tripMoves).
@@ -70,7 +77,7 @@ export function planTodos(plan: Plan, periods: Period[], moves: Move[], closed?:
   const tickets: Todo[] = [];
   for (const p of plan.parks) {
     const when = visits[p.id], saved = (p.tickets?.length ?? 0) + (p.ticketUrl ? 1 : 0);
-    if (when?.length) tickets.push({ key: `ticket:${p.id}`, group: "tickets", text: `Tickets for ${p.name}`, name: p.name, when: `${when.map(on).join(" · ")}${saved ? ` · ${count(saved, "ticket", "tickets")} saved` : ""}`, date: when[0], park: p.id });
+    if (when?.length) tickets.push({ key: `ticket:${p.id}`, group: "tickets", text: `Tickets for ${p.name}`, name: p.name, when: `${when.map(on).join(" · ")}${saved ? ` · ${count(saved, "ticket", "tickets")} saved` : ""}`, auto: saved > 0, date: when[0], park: p.id });
   }
   out.push(...tickets.sort(byDate));
 
@@ -90,7 +97,7 @@ export function planTodos(plan: Plan, periods: Period[], moves: Move[], closed?:
     const route = [i.from, i.to].filter(Boolean).join(" → ") || "the journey";
     travel.push({ key: `book:${i.id}`, group: "transport", text: `Book ${route}`, name: route, when: `${on(d)}${i.dep ? ` · ${i.dep}` : ""}`, mode: i.mode ?? "train", date: d });
   }
-  out.push(...travel.sort(byDate));
+  out.push(...travel.sort(lacksFirst));
 
   // stays, in the order of the trip: the nights that have no stay yet (a night on a plane needs none), and every stay, to book
   const sleep: Todo[] = [];
@@ -99,9 +106,9 @@ export function planTodos(plan: Plan, periods: Period[], moves: Move[], closed?:
   }
   for (const s of plan.stays) {
     const town = s.city.trim(), place = s.name.trim(), dates = `${dayMonth(s.from)} – ${dayMonth(s.to)}`;
-    sleep.push({ key: `stay:${s.id}`, group: "sleep", text: `Book ${place || "a place"}${town ? ` in ${town}` : ""}`, name: town || place || "No city yet", when: town && place ? `${place} · ${dates}` : dates, stay: s.id, date: s.from });
+    sleep.push({ key: `stay:${s.id}`, group: "sleep", text: `Book ${place || "a place"}${town ? ` in ${town}` : ""}`, name: town || place || "No city yet", when: !place ? `no place yet · ${dates}` : town ? `${place} · ${dates}` : dates, missing: !place, stay: s.id, date: s.from });
   }
-  out.push(...sleep.sort(byDate));
+  out.push(...sleep.sort(lacksFirst));
 
   // days with nothing on them
   for (const d of days) if (!(plan.days[d] ?? []).length) out.push({ key: `empty:${d}`, group: "days", text: `Nothing planned on ${on(d)}`, name: on(d), when: "nothing planned", date: d });

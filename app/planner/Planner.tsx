@@ -9,7 +9,7 @@ import {
   type Plan, type PlanItem, type PlanOp, type PlanPark, type TravelMode,
 } from "@/app/lib/tripPlan";
 import { planTodos, type Todo } from "@/app/lib/tripTodos";
-import { cityPeriods, tripMoves } from "@/app/lib/tripStays";
+import { cityPeriods, goes, tripMoves } from "@/app/lib/tripStays";
 import type { DayInfo } from "@/app/lib/parkCalendar";
 import type { MapLeg, MapPoint } from "./PlanMap";
 import Skyline from "./Skyline";
@@ -18,9 +18,8 @@ import Route from "./Route";
 import { LegEditor } from "./Travels";
 import TodoView from "./TodoView";
 import Tickets, { ticketsOf } from "./Tickets";
-import { TEST_DAYS, TEST_STAYS } from "./testDays";
 import {
-  api, CITY_COLORS, cityKey, Crowd, Field, HAIR, isWeekend, KIND_COLOR, kindOf, Labelled, MODE_ICON, noteIcon, PARK_COLORS, placed, PLACES, SAT, shortHours, TextButton, todayIso, useWide, WEEK,
+  api, CITY_COLORS, cityKey, Crowd, Field, flash, HAIR, isWeekend, KIND_COLOR, kindOf, Labelled, MODE_ICON, noteIcon, PARK_COLORS, placed, PLACES, Pop, SAT, shortHours, TextButton, todayIso, useAway, useWide, WEEK,
   type DayInfoOf, type Dispatch, type Spot,
 } from "./parts";
 
@@ -35,10 +34,16 @@ const PlanMap = dynamic(() => import("./PlanMap"), { ssr: false });
 // each to fill out. Then To do: what the trip still lacks, found by itself. A click on a date
 // opens that day's notes.
 //
+// What is opened (a day's notes, a park, a hotel, a journey) opens as a card at the thing that
+// was clicked, and nothing else moves; on a narrow screen it opens in the page under it.
+//
 // The Plan is what comes out of it: one line per day, the whole trip on one screen, as we used to
 // write it in a notepad, each park day in the park's colour. Nothing is decided there; a day folds
 // out for its notes and its journeys. Notes keeps the links. The map opens and closes. During the
-// trip the plan starts with today and its tickets.
+// trip the plan starts with today and its tickets, and the page opens on it.
+//
+// The top is one line: the trip's name (a click on it lists the other trips), its dates, and
+// Saved, Undo and Redo. It stays on screen while the page scrolls.
 
 type Summary = { id: number; title: string; start: string; end: string };
 /** A spot as the city lookup is asked for it: to about a kilometre. */
@@ -68,9 +73,53 @@ const MOTION = `
 @media (prefers-reduced-motion: no-preference) {
   @keyframes pl-in { from { opacity: 0; transform: translateY(6px) } to { opacity: 1; transform: none } }
   @keyframes pl-line { from { transform: scaleX(.25); opacity: 0 } to { transform: none; opacity: 1 } }
+  @keyframes pl-up { from { transform: translateY(100%) } to { transform: none } }
   .pl-in { animation: pl-in .22s ease-out }
   .pl-line { animation: pl-line .22s ease-out }
-}`;
+  .pl-up { animation: pl-up .24s cubic-bezier(.2,.9,.3,1) }
+  @keyframes pl-view { from { opacity: 0; transform: translateY(18px) } to { opacity: 1; transform: none } }
+  .pl-view { animation: pl-view .2s ease-out }
+  [data-sheet] .pl-in { animation: none }
+}
+[data-sheet] [data-fold], [data-sheet] [data-parkpanel], [data-sheet] [data-stayedit], [data-sheet] [data-legedit], [data-sheet] [data-legpanel] { background: transparent !important }
+/* what lies on a sheet has the page's own margin */
+[data-sheet] [data-fold], [data-sheet] [data-stayedit], [data-sheet] [data-legedit], [data-sheet] [data-legpanel] > div:first-child { padding-left: 16px !important; padding-right: 16px !important }
+/* on a phone the pages stand at the foot of the screen: the rest of the site ends above them */
+@media (max-width: 639px) { body { padding-bottom: calc(56px + env(safe-area-inset-bottom)) } }`;
+
+/** A journey, a park's day, a note: found by its id, with the day it stands on. */
+const itemIn = (plan: Plan | null, id: string): { date: string; item: PlanItem } | null => {
+  for (const [date, list] of Object.entries(plan?.days ?? {})) { const item = list.find(i => i.id === id); if (item) return { date, item }; }
+  return null;
+};
+/**
+ * Where a change shows: the page it is made on (`home`), the pages it is seen on, and the thing
+ * itself on each of them. A step back uses it to show what it took back.
+ */
+const whereOf = (op: PlanOp, before: Plan | null, after: Plan | null): { home: View; seen: View[]; at: (v: View) => string } | null => {
+  const day = (date: string, it: PlanItem | undefined) => {
+    const park = it?.kind === "park" ? it.park : undefined, rest = it?.kind === "note" && PRESET.test((it.text ?? "").split("\n")[0].trim());
+    const inParks = park && op.t !== "setItem" ? `[data-cell="${park}:${date}"]` : rest && op.t !== "setItem" ? `[data-free="${date}"]` : `[data-head][data-date="${date}"]`;
+    if (it?.kind === "travel") return { home: "stays" as View, seen: ["stays", "plan"] as View[], at: (v: View) => (v === "plan" ? `[data-day="${date}"]` : `[data-leg="${it.id}"], [data-citydays] [data-travelday="${date}"]`) };
+    return { home: "parks" as View, seen: ["parks", "plan"] as View[], at: (v: View) => (v === "plan" ? `[data-day="${date}"]` : inParks) };
+  };
+  switch (op.t) {
+    case "addItem": return day(op.date, op.item);
+    case "moveItem": return day(op.date, itemIn(after, op.id)?.item ?? itemIn(before, op.id)?.item);
+    case "setItem": case "removeItem": { const hit = itemIn(before, op.id) ?? itemIn(after, op.id); return hit ? day(hit.date, hit.item) : null; }
+    case "addPark": return { home: "parks", seen: ["parks"], at: () => `[data-gridrow="${op.park.id}"] [data-name]` };
+    case "setPark": case "removePark": return { home: "parks", seen: ["parks"], at: () => `[data-gridrow="${op.id}"] [data-name]` };
+    case "addTicket": case "removeTicket": return { home: "parks", seen: ["parks"], at: () => `[data-gridrow="${op.park}"] [data-name]` };
+    case "addStay": return { home: "stays", seen: ["stays"], at: () => `[data-stay="${op.stay.id}"]` };
+    case "setStay": case "removeStay": return { home: "stays", seen: ["stays"], at: () => `[data-stay="${op.id}"]` };
+    case "addTodo": return { home: "todo", seen: ["todo"], at: () => `[data-own="${op.todo.id}"]` };
+    case "setTodo": case "removeTodo": return { home: "todo", seen: ["todo"], at: () => `[data-own="${op.id}"]` };
+    case "setDone": return { home: "todo", seen: ["todo"], at: () => `[data-todo="${op.key}"]` };
+    case "addLink": case "setLink": case "removeLink": return { home: "notes", seen: ["notes"], at: () => "[data-notes]" };
+    case "setMeta": return "notes" in op.patch ? { home: "notes", seen: ["notes"], at: () => "[data-notes]" } : null;
+    default: return null;
+  }
+};
 const spotKey = (s: Spot) => `${s.lat.toFixed(3)},${s.lng.toFixed(3)}`;
 /** How many changes the server takes in one save (app/api/planner/[id]/route.ts). */
 const MAX_OPS = 200;
@@ -190,6 +239,16 @@ export default function Planner() {
   /** Today; `?today=2027-03-18` shows the page as it will be on that day of the trip. */
   const [today, setToday] = useState(todayIso);
   const wide = useWide("(min-width: 1180px)");
+  /** Room for a card beside what was clicked: a narrower screen opens things in the page instead. */
+  const roomy = useWide("(min-width: 900px)");
+  /** The trip's dates stand on the top line; on a phone on a line of their own under it. */
+  const sm = useWide("(min-width: 640px)");
+  /** The list of trips is open; the trip's name is being typed. */
+  const [trips, setTrips] = useState(false);
+  const [naming, setNaming] = useState(false);
+  const tripsBox = useRef<HTMLDivElement | null>(null);
+  /** The line of the grid a park was opened from: a park we come back to has more than one. */
+  const [parkRow, setParkRow] = useState<{ id: string; part: number } | null>(null);
   useEffect(() => {
     try {
       // "travels" was a page of its own: it is on the page of the stays now.
@@ -206,13 +265,16 @@ export default function Planner() {
     if (!openDay) return;
     const t = window.setTimeout(() => {
       const el = document.querySelector(`[data-fold="${openDay}"]`)?.parentElement;
-      if (!el) return;
+      // A day on a card or a sheet lies over the page: the page stays where it is.
+      if (!el || el.closest("[data-pop], [data-sheet]")) return;
       const r = el.getBoundingClientRect();
       const by = Math.min(r.bottom - window.innerHeight + 16, r.top - 64);
       if (by > 0) window.scrollBy({ top: by, behavior: "smooth" });
     }, 60);
     return () => window.clearTimeout(t);
   }, [openDay, calendarOn]);
+  // The list of trips closes at a click beside it, and that click does nothing else.
+  useAway(trips, t => !!tripsBox.current?.contains(t), () => setTrips(false));
   const keep = (key: string, value: string) => { try { window.localStorage.setItem(key, value); } catch { /* private mode */ } };
   const pickView = (v: View) => { setView(v); setOpen(null); setOpenDay(null); keep("planner-view", v); };
   const showCalendar = (on: boolean) => { setCalendarOn(on); keep("planner-calendar", on ? "1" : "0"); };
@@ -270,6 +332,15 @@ export default function Planner() {
     })();
   }, [load]);
 
+  // On a day of the trip the page opens on the plan, where today and its tickets stand first:
+  // at the gate nothing has to be looked for. Once for each trip that is opened.
+  const opened = useRef<number | null>(null);
+  useEffect(() => {
+    if (!plan || !id || opened.current === id) return;
+    opened.current = id;
+    if (today >= plan.start && today <= plan.end) setView("plan");
+  }, [plan, id, today]);
+
   // ---- saving: changes go out in order, a few at a time ----
   const flush = useCallback(async () => {
     const planId = idRef.current;
@@ -316,13 +387,28 @@ export default function Planner() {
     send(op);
   }, [send]);
 
+  /**
+   * A step back (or forward again) shows what it changed: the page it is seen on comes up, when it
+   * is not the one that is open, and the thing lights up once.
+   */
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  const shownStep = useRef((ops: PlanOp[], before: Plan | null, after: Plan | null) => { void ops; void before; void after; });
+  shownStep.current = (ops, before, after) => {
+    const spots = ops.map(op => whereOf(op, before, after)).filter((w): w is NonNullable<typeof w> => !!w);
+    if (!spots.length) return;
+    const v = spots[0].seen.includes(viewRef.current) ? viewRef.current : spots[0].home;
+    if (v !== viewRef.current) pickView(v);
+    flash(spots.filter(w => w.seen.includes(v)).map(w => w.at(v)).slice(0, 24));
+  };
   /** Takes the last step from one pile, does it, and puts what undoes *that* on the other pile. */
   const step = useCallback((from: PlanOp[][], to: PlanOp[][]) => {
     const ops = from.pop();
     if (ops) {
-      const back: PlanOp[] = [];
+      const back: PlanOp[] = [], before = planRef.current;
       for (const op of ops) { if (planRef.current) back.unshift(...invertPlanOp(planRef.current, op)); send(op); }
       if (back.length) to.push(back);
+      shownStep.current(ops, before, planRef.current);
     }
     setSteps({ undo: history.current.length, redo: undone.current.length });
   }, [send]);
@@ -343,7 +429,13 @@ export default function Planner() {
     const key = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
       const typing = !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable);
-      if (e.key === "Escape" && !typing) { setOpen(null); setPlacing(null); return; }
+      // Esc always gets out: what is being typed is saved as the field is left, and what is open closes. (A list that is open closes itself.)
+      if (e.key === "Escape") {
+        if (el?.tagName === "SELECT") return;
+        if (typing) el?.blur();
+        setOpen(null); setOpenDay(null); setPlacing(null); setTrips(false); setDating(false);
+        return;
+      }
       if (!(e.ctrlKey || e.metaKey) || typing) return;
       const k = e.key.toLowerCase();
       if (k === "z" && !e.shiftKey) { e.preventDefault(); undo(); }
@@ -462,6 +554,21 @@ export default function Planner() {
   const periods = useMemo(() => (plan ? cityPeriods(plan) : []), [plan]);
   /** The days we have to move from one place to another. */
   const moves = useMemo(() => (plan ? tripMoves(plan, periods) : []), [plan, periods]);
+  /** The days we go from one city to the next, or fly, and how: the line of dates in the grid shows them. */
+  const travelDays = useMemo(() => {
+    const out: Record<string, TravelMode> = {};
+    if (!plan) return out;
+    const legs = (d: string) => (plan.days[d] ?? []).filter(i => i.kind === "travel");
+    for (const m of moves) {
+      if (m.kind === "trip" || !m.done) continue;
+      // The journey of the day that is not the way to one of its parks.
+      const parks = moves.filter(x => x.kind === "trip" && x.date === m.date).map(x => x.to);
+      const leg = legs(m.date).find(i => !(i.to?.trim() && parks.some(name => goes(i.to, name)))) ?? legs(m.date)[0];
+      if (leg) out[m.date] = leg.mode ?? "train";
+    }
+    for (const d of Object.keys(plan.days)) if (legs(d).some(i => i.mode === "flight")) out[d] = "flight";
+    return out;
+  }, [plan, moves]);
   /**
    * The places a journey can go between, offered in its From and To: the cities of the trip in the
    * order we come to them, what other journeys name (home, a town we only pass), then the parks.
@@ -637,10 +744,35 @@ export default function Planner() {
 
   if (!plans) return <div className="px-4 py-24 text-center text-slate-400">Loading…</div>;
 
+  /** What the top line is called: the trip that is open, or the one on its way. None when there is no trip, or it did not come. */
+  const titleNow = plan?.title ?? (trouble ? undefined : plans.find(p => p.id === id)?.title);
   const toGo = plan ? daysBetween(today, plan.start) : 0;
   const dayNo = plan ? daysBetween(plan.start, today) + 1 : 0;
   const left = toGo > 0 ? `${toGo} ${toGo === 1 ? "day" : "days"} to go` : dayNo >= 1 && dayNo <= days.length ? `Day ${dayNo}` : "";
   const onTrip = !!plan && today >= plan.start && today <= plan.end;
+  const dot = <i className="h-[3px] w-[3px] shrink-0 rounded-full bg-[#687b98]" />;
+  /** The trip's dates (a click changes them), how long it is and how far off. */
+  const datesLine = plan ? (
+    <div className="flex min-w-0 items-center gap-3 whitespace-nowrap text-[13px] text-[#cbd5e1] sm:text-sm">
+      {dating ? (
+        <span className="flex items-center gap-2">
+          <span className="w-[8.75rem]"><Field type="date" value={plan.start} onCommit={v => isDate(v) && v <= plan.end && dispatch({ t: "setMeta", patch: { start: v } })} label="First day" className="!py-0.5" /></span>
+          <span className="text-[#9aabc2]">–</span>
+          <span className="w-[8.75rem]"><Field type="date" value={plan.end} onCommit={v => isDate(v) && v >= plan.start && dispatch({ t: "setMeta", patch: { end: v } })} label="Last day" className="!py-0.5" /></span>
+          <button type="button" onClick={() => setDating(false)} className="font-semibold text-brand hover:text-brand-light cursor-pointer">Done</button>
+        </span>
+      ) : (
+        <>
+          <button type="button" data-dates onClick={() => setDating(true)} className="inline-flex items-center gap-2 transition-colors hover:text-white cursor-pointer">
+            <CalendarDays size={16} className="hidden text-[#9aabc2] sm:block" />{dayMonth(plan.start)} – {dayMonth(plan.end)} {plan.end.slice(0, 4)}
+          </button>
+          <span className="hidden items-center gap-3 xl:flex">{dot}{days.length} days</span>
+          {left && dot}
+          {left && <b data-togo className="text-brand-light">{left}</b>}
+        </>
+      )}
+    </div>
+  ) : null;
   // The park whose busy-ness every day shows instead of the day's own: the one under the mouse.
   const shown = plan?.parks.find(p => p.id === focusPark);
   const itemsOn = (date: string): PlanItem[] => plan?.days[date] ?? [];
@@ -663,15 +795,15 @@ export default function Planner() {
     if (!n || !plan) return null;
     return [...plan.stays.filter(s => cityKey(s) === n), ...plan.parks.filter(p => p.name.trim().toLowerCase() === n)].find(placed) ?? null;
   };
-  /** How long a journey takes: from its two times, else what the road says. */
+  /** How long a journey takes: from its two times; a drive or a bus ride without them says what the road says. Nothing is guessed for a train. */
   const legTime = (i: PlanItem): string => {
     // A flight leaves and lands in two time zones: its two times do not say how long it takes, so it says that itself.
     const typed = i.mode === "flight" ? (i.dur && i.dur !== "00:00" ? minutesBetween("00:00", i.dur) : null) : minutesBetween(i.dep, i.arr);
     if (typed) return asHours(typed);
-    if (i.mode === "flight" || i.mode === "ferry") return "";
+    if (i.mode !== "car" && i.mode !== "bus") return "";
     const a = spotOf(i.from), b = spotOf(i.to);
     const d = a && b ? driveBetween(a, b) : null;
-    return d ? `≈ ${asHours(d.min)} by car` : "";
+    return d ? `≈ ${asHours(d.min)} by ${i.mode === "car" ? "car" : "road"}` : "";
   };
   /** A park day's hours (typed ones before fetched ones) and how long that is. */
   const hoursOf = (i: PlanItem | undefined, di?: DayInfo) => {
@@ -680,7 +812,7 @@ export default function Planner() {
     return { text: m ? shortHours(o, c) : "", long: m ? asHours(m) : "", guess: !!m && !i?.open && di?.hours === "lastyear" };
   };
   const todos = plan ? planTodos(plan, periods, moves, (pid, d) => { const di = dayInfo(plan.parks.find(p => p.id === pid), d); return !!di?.closed && di.closedFrom !== "lastyear"; }) : [];
-  const openTodos = plan ? todos.filter(t => !plan.done.includes(t.key)).length + plan.todos.filter(t => !t.done).length : 0;
+  const openTodos = plan ? todos.filter(t => !t.auto && !plan.done.includes(t.key)).length + plan.todos.filter(t => !t.done).length : 0;
   /** The city we are in on a night, when something names it. */
   const cityOn = (d: string) => periods.find(x => x.from <= d && d < x.to)?.city ?? "";
 
@@ -725,42 +857,16 @@ export default function Planner() {
     }
     if (all.length) dispatchAll(all);
   };
-  /**
-   * FOR TESTING (see testDays.ts): the parks and the rest days go back to the days of the itinerary,
-   * and every hotel to its own nights, as one step. Journeys and notes are left as they are.
-   */
-  const squash = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
-  const testDays = !!plan && plan.parks.some(p => Object.values(TEST_DAYS).some(w => Array.isArray(w) && w.some(n => squash(n) === squash(p.name)))) && Object.keys(TEST_DAYS).every(d => days.includes(d));
-  const resetDays = () => {
-    const start = planRef.current;
-    if (!start) return;
-    let cur: Plan = start;
-    const all: PlanOp[] = [];
-    const run = (ops: PlanOp[]) => { for (const op of ops) cur = applyPlanOp(cur, op); all.push(...ops); };
-    for (const date of tripDays(start)) {
-      const want = TEST_DAYS[date];
-      const ids = Array.isArray(want) ? want.map(n => cur.parks.find(p => squash(p.name) === squash(n))?.id).filter((x): x is string => !!x) : [];
-      // The parks that are not planned for the day go; the ones that are, come.
-      run((cur.days[date] ?? []).filter(i => i.kind === "park" && !ids.includes(i.park ?? "")).map((i): PlanOp => ({ t: "removeItem", id: i.id })));
-      for (const pid of ids) run(parkOnOps(cur, date, pid));
-      if ((want === "rest") !== (freeWordOf(cur.days[date] ?? []) === "Rest day")) run(themeOps(cur, date, want === "rest" ? "Rest day" : null));
-    }
-    // Every park has its days again: none is waiting for a place.
-    run(cur.parks.filter(p => p.spare).map((p): PlanOp => ({ t: "setPark", id: p.id, patch: { spare: 0 } })));
-    // The hotels: each has its own nights again.
-    run(cur.stays.flatMap((s): PlanOp[] => {
-      const nights = Object.entries(TEST_STAYS).find(([name]) => squash(name) === squash(s.name))?.[1];
-      return nights && (nights.from !== s.from || nights.to !== s.to) ? [{ t: "setStay", id: s.id, patch: { from: nights.from, to: nights.to } }] : [];
-    }));
-    if (all.length) dispatchAll(all);
-  };
   /** The parks that can be judged (we know how busy they are) and are not locked, each on its quietest open days. One step. */
   const autoParks = plan ? plan.parks.filter(p => !p.locked && days.some(d => { const di = dayInfo(p, d); return di?.crowd !== undefined && !di.closed; })) : [];
   const autoPlace = () => {
     const cur = planRef.current;
     if (!cur) return;
     // Only days on which we wake up or go to bed within reach of the park.
-    const near = (p: PlanPark, d: string) => { if (!placed(p)) return true; const beds = [stayOn(cur, addDays(d, -1)), stayOn(cur, d)].filter(placed); return !beds.length || beds.some(st => kmBetween(st, p) <= 120); };
+    // Not the day we arrive, nor a day after the last bed: with stays in the plan, a park gets a day we wake up there.
+    const firstBed = cur.stays.map(s => s.from).sort()[0], lastBed = cur.stays.map(s => s.to).sort().pop();
+    const awake = (d: string) => !firstBed || !lastBed || (d > firstBed && d <= lastBed);
+    const near = (p: PlanPark, d: string) => { if (!awake(d)) return false; if (!placed(p)) return true; const beds = [stayOn(cur, addDays(d, -1)), stayOn(cur, d)].filter(placed); return !beds.length || beds.some(st => kmBetween(st, p) <= 120); };
     const open = (p: PlanPark) => days.filter(d => { const di = dayInfo(p, d); return di?.crowd !== undefined && !di.closed && near(p, d); });
     // The park with the fewest days to choose from goes first.
     const order = [...autoParks].sort((a, b) => open(a).length - open(b).length);
@@ -1140,11 +1246,14 @@ export default function Planner() {
     const sleep = stayOn(p, today);
     const road = placed(park) && placed(wake) ? driveBetween(wake, park) : null;
     const main = visit ?? items.find(i => i.kind === "travel") ?? items[0];
-    const legsToday = items.filter(i => i.kind === "travel");
+    // The journey the day is named after is not said a second time: its times stand under its name.
+    const legsToday = items.filter(i => i.kind === "travel" && i !== main);
+    const mainWhen = main?.kind === "travel" ? [main.dep && main.arr ? `${main.dep}–${main.arr}` : main.dep || (main.arr ? `arr. ${main.arr}` : ""), legTime(main)].filter(Boolean) : [];
     return (
       <div data-today className="mt-4 rounded-md bg-[#16253f] px-4 py-4 sm:px-5">
         <div className="text-[13px] font-black uppercase tracking-[0.6px] text-brand-light">Today · {on(today)}</div>
         <div className="mt-1 text-[26px] font-black leading-tight tracking-[-0.6px] text-white">{main ? says(main) : "Nothing planned"}</div>
+        {mainWhen.length > 0 && <div data-todaywhen className="mt-1.5 text-[15px] tabular-nums text-[#cbd5e1]">{mainWhen.join(" · ")}</div>}
         {park && (
           <div className="mt-1.5 flex flex-wrap items-baseline gap-x-4 gap-y-0.5 text-[15px] text-[#cbd5e1]">
             {h.text && <span data-todayhours>Open <b className="text-white">{h.text}</b> · {h.long}</span>}
@@ -1214,33 +1323,65 @@ export default function Planner() {
   ) : null;
   const beside = wide && mapOn;
   const openPark = open?.kind === "park" ? plan?.parks.find(p => p.id === open.id) : undefined;
-  /** A day, opened from a grid: its notes and journeys, under the grid. */
-  const dayPanel = plan && openDay && days.includes(openDay) ? <div data-daypanel className="mt-5 overflow-hidden rounded-[4px]">{fold(openDay, true)}</div> : null;
-  /** FOR TESTING (see testDays.ts): under the parks and under the stays. */
-  const resetButton = testDays ? (
-    <button type="button" data-testreset onClick={resetDays} title="For testing: puts the parks, the rest days and the hotel nights back as in the itinerary. One Undo takes it back."
-      className="text-sm font-semibold text-[#F87171] transition-colors hover:text-white cursor-pointer">Reset to itinerary</button>
-  ) : null;
+  /** A day, opened from its date in the grid: its notes and journeys. On a narrow screen they stand under the grid. */
+  const dayOpen = plan && openDay && days.includes(openDay) ? openDay : null;
+  /** The line of the grid a park was opened from (its first one, when it was opened from elsewhere). */
+  const parkLine = (pid: string) => `[data-gridrow="${pid}"]${parkRow?.id === pid && parkRow.part > 1 ? `[data-part="${parkRow.part}"]` : ":not([data-part])"}`;
 
   return (
     <div className={`mx-auto max-w-[1600px] ${beside ? "grid grid-cols-[minmax(0,1fr)_minmax(380px,34%)]" : ""}`}>
       <style>{MOTION}</style>
       <datalist id={PLACES}>{places.map(p => <option key={p} value={p} />)}</datalist>
       <div className="min-w-0 px-4 pb-32 md:px-8">
-        {/* trips, saved, undo */}
-        <div className="sticky top-0 z-40 -mx-4 flex flex-wrap items-center gap-x-5 gap-y-1 bg-[#0f172a] px-4 py-3 text-sm font-semibold md:-mx-8 md:px-8">
-          {plans.map(p => (
-            <button key={p.id} type="button" onClick={() => p.id !== id && load(p.id)} className={`cursor-pointer transition-colors ${p.id === id && !starting ? "text-white" : "text-slate-400 hover:text-white"}`}>{p.title}</button>
-          ))}
-          <TextButton onClick={() => setStarting(s => !s)}><Plus size={15} strokeWidth={3} />New trip</TextButton>
-          {plan && (
-            <span className="ml-auto flex items-center gap-4">
-              <span data-saved className={trouble ? "text-[#F87171]" : "text-slate-400"}>{trouble ? "Not saved. Trying again…" : saving ? "Saving…" : "Saved"}</span>
-              <button type="button" onClick={undo} disabled={!steps.undo} data-undo className="inline-flex items-center gap-1 text-white hover:text-brand-light disabled:opacity-30 cursor-pointer disabled:cursor-default"><Undo2 size={16} strokeWidth={2.5} />Undo</button>
-              <button type="button" onClick={redo} disabled={!steps.redo} data-redo className="inline-flex items-center gap-1 text-white hover:text-brand-light disabled:opacity-30 cursor-pointer disabled:cursor-default"><Redo2 size={16} strokeWidth={2.5} />Redo</button>
-            </span>
-          )}
-        </div>
+        {/* the top: the trip (a click lists the others), its dates, saved and undo. Without a trip to show: the trips by name. */}
+        {titleNow === undefined ? (
+          <div className="sticky top-0 z-40 -mx-4 flex flex-wrap items-center gap-x-5 gap-y-1 bg-[#0f172a] px-4 py-3 text-sm font-semibold md:-mx-8 md:px-8">
+            {plans.map(p => (
+              <button key={p.id} type="button" onClick={() => load(p.id)} className="cursor-pointer text-slate-400 transition-colors hover:text-white">{p.title}</button>
+            ))}
+            <TextButton onClick={() => setStarting(s => !s)}><Plus size={15} strokeWidth={3} />New trip</TextButton>
+          </div>
+        ) : (
+          <>
+            <div data-mast className={`sticky top-0 z-40 isolate -mx-4 flex h-[52px] items-center gap-x-4 border-b ${HAIR} bg-[#0f172a] px-4 sm:h-[66px] sm:gap-x-6 md:-mx-8 md:px-8`}>
+              <Skyline korea={/korea|seoul|busan/i.test(titleNow)} className="pointer-events-none absolute bottom-0 right-[290px] -z-10 hidden h-full w-[30%] lg:block" />
+              <div ref={tripsBox} className="relative min-w-0">
+                {naming && plan ? (
+                  <span className="block w-[min(62vw,24rem)]" onBlur={() => setNaming(false)}>
+                    <Field autoFocus value={plan.title} onCommit={v => v.trim() && dispatch({ t: "setMeta", patch: { title: v.trim() } })} label="Trip name"
+                      className="!py-0 text-[22px] font-black leading-[1.15] tracking-[-0.6px] sm:text-[30px] sm:tracking-[-0.8px]" />
+                  </span>
+                ) : (
+                  <button type="button" data-trips aria-expanded={trips} aria-label={`${titleNow}: the trips`} onClick={() => setTrips(t => !t)}
+                    className="flex max-w-full items-center gap-2 text-left text-[22px] font-black leading-[1.15] tracking-[-0.6px] text-white transition-colors hover:text-brand-light cursor-pointer sm:text-[30px] sm:tracking-[-0.8px]">
+                    <span className="min-w-0 truncate">{titleNow}</span>
+                    <ChevronDown size={20} strokeWidth={3} className={`shrink-0 text-[#9aabc2] transition-transform duration-200 ${trips ? "rotate-180" : ""}`} />
+                  </button>
+                )}
+                {trips && (
+                  <div data-tripmenu className="pl-in absolute left-0 top-full z-50 mt-2 flex min-w-[220px] flex-col rounded-[6px] bg-[#16253f] py-1.5 text-[15px] font-semibold shadow-[0_18px_44px_rgba(0,0,0,0.6)]">
+                    {plans.map(p => (
+                      <button key={p.id} type="button" data-trip={p.id} aria-current={p.id === id && !starting ? "true" : undefined} onClick={() => { setTrips(false); if (p.id !== id || starting) load(p.id); }}
+                        className={`whitespace-nowrap px-4 py-2 text-left transition-colors cursor-pointer hover:bg-white/[0.07] ${p.id === id && !starting ? "text-white" : "text-[#9aabc2] hover:text-white"}`}>{p.title}</button>
+                    ))}
+                    <i className={`my-1.5 border-t ${HAIR}`} />
+                    <button type="button" data-newtrip onClick={() => { setTrips(false); setStarting(true); }} className="inline-flex items-center gap-1.5 whitespace-nowrap px-4 py-2 text-left text-brand transition-colors cursor-pointer hover:bg-white/[0.07] hover:text-brand-light"><Plus size={15} strokeWidth={3} />New trip</button>
+                    {plan && !starting && <button type="button" data-rename onClick={() => { setTrips(false); setNaming(true); }} className="whitespace-nowrap px-4 py-2 text-left text-brand transition-colors cursor-pointer hover:bg-white/[0.07] hover:text-brand-light">Rename this trip</button>}
+                  </div>
+                )}
+              </div>
+              {sm && !starting && datesLine}
+              {plan && (
+                <span className="ml-auto flex shrink-0 items-center gap-4 text-sm font-semibold sm:gap-5">
+                  <span data-saved className={trouble ? "text-[#F87171]" : "text-slate-400"}>{trouble ? "Not saved. Trying again…" : saving ? "Saving…" : "Saved"}</span>
+                  <button type="button" onClick={undo} disabled={!steps.undo} data-undo aria-label="Undo" className="-m-2 inline-flex items-center gap-1 p-2 text-white hover:text-brand-light disabled:opacity-30 cursor-pointer disabled:cursor-default"><Undo2 size={17} strokeWidth={2.5} /><span className="hidden sm:inline">Undo</span></button>
+                  <button type="button" onClick={redo} disabled={!steps.redo} data-redo aria-label="Redo" className="-m-2 inline-flex items-center gap-1 p-2 text-white hover:text-brand-light disabled:opacity-30 cursor-pointer disabled:cursor-default"><Redo2 size={17} strokeWidth={2.5} /><span className="hidden sm:inline">Redo</span></button>
+                </span>
+              )}
+            </div>
+            {!sm && !starting && datesLine && <div className="pb-1 pt-2.5">{datesLine}</div>}
+          </>
+        )}
 
         {starting && <div className={`mb-6 border-b ${HAIR} pb-8`}><NewTrip onCreate={create} onClose={plan ? () => setStarting(false) : undefined} /></div>}
 
@@ -1253,37 +1394,8 @@ export default function Planner() {
 
         {plan && !starting && (
           <>
-            {/* the trip */}
-            <div data-mast className={`relative isolate -mx-4 flex h-[112px] items-start overflow-hidden border-b ${HAIR} px-4 pt-[22px] sm:h-[150px] sm:items-center sm:pt-0 md:-mx-8 md:px-8`}>
-              <Skyline korea={/korea|seoul|busan/i.test(plan.title)} className="pointer-events-none absolute bottom-0 right-0 -z-10 h-full w-[66%] sm:w-[61%]" />
-              <div className="min-w-0 max-w-[85%] sm:max-w-[70%]">
-                <Field value={plan.title} onCommit={v => v.trim() && dispatch({ t: "setMeta", patch: { title: v.trim() } })} label="Trip name"
-                  className="!border-transparent focus:!border-brand !py-0 text-[34px] font-black leading-[1.06] tracking-[-1.3px] sm:text-[52px] sm:tracking-[-1.8px]" />
-                <div className="mt-2 flex items-center gap-3 whitespace-nowrap text-[13px] text-[#cbd5e1] sm:mt-2.5 sm:text-sm">
-                  {dating ? (
-                    <span className="flex items-center gap-2">
-                      <span className="w-[8.75rem]"><Field type="date" value={plan.start} onCommit={v => isDate(v) && v <= plan.end && dispatch({ t: "setMeta", patch: { start: v } })} label="First day" className="!py-0.5" /></span>
-                      <span className="text-[#9aabc2]">–</span>
-                      <span className="w-[8.75rem]"><Field type="date" value={plan.end} onCommit={v => isDate(v) && v >= plan.start && dispatch({ t: "setMeta", patch: { end: v } })} label="Last day" className="!py-0.5" /></span>
-                      <button type="button" onClick={() => setDating(false)} className="font-semibold text-brand hover:text-brand-light cursor-pointer">Done</button>
-                    </span>
-                  ) : (
-                    <>
-                      <button type="button" data-dates onClick={() => setDating(true)} className="inline-flex items-center gap-2 transition-colors hover:text-white cursor-pointer">
-                        <CalendarDays size={16} className="hidden text-[#9aabc2] sm:block" />{dayMonth(plan.start)} – {dayMonth(plan.end)} {plan.end.slice(0, 4)}
-                      </button>
-                      <i className="hidden h-[3px] w-[3px] rounded-full bg-[#687b98] sm:block" />
-                      <span className="hidden sm:inline">{days.length} days</span>
-                      {left && <i className="hidden h-[3px] w-[3px] rounded-full bg-[#687b98] sm:block" />}
-                      {left && <b data-togo className="absolute right-4 top-4 text-xs text-brand-light sm:static sm:text-sm">{left}</b>}
-                    </>
-                  )}
-                </div>
-              </div>
-            </div>
-
             {/* the plan, and what belongs to it; the map opens and closes */}
-            <div data-view={view} className="flex h-[50px] items-stretch gap-x-[11px] border-b border-[#334056] sm:h-[58px] sm:gap-x-7">
+            <div data-view={view} className={`flex items-stretch border-[#334056] max-sm:fixed max-sm:inset-x-0 max-sm:bottom-0 max-sm:z-[60] max-sm:h-[calc(56px+env(safe-area-inset-bottom))] max-sm:border-t max-sm:bg-[#0f172a] max-sm:px-4 max-sm:pb-[env(safe-area-inset-bottom)] max-sm:shadow-[0_-10px_24px_rgba(0,0,0,0.45)] sm:h-[58px] sm:gap-x-7 sm:border-b ${view === "plan" ? "gap-x-[8px]" : "gap-x-[11px]"}`}>
               {VIEWS.map(v => (
                 <Fragment key={v.key}>
                   {v.key === "plan" && <i className="hidden w-px self-center bg-[#334056] sm:block sm:h-6" />}
@@ -1293,11 +1405,11 @@ export default function Planner() {
                       : v.icon ? <v.icon size={17} strokeWidth={2.25} className={`hidden sm:block ${view === v.key ? "text-brand-light" : ""}`} /> : null}
                     {v.label}
                     {v.key === "todo" && openTodos > 0 && <span data-todocount className="tabular-nums text-brand-light">{openTodos}</span>}
-                    {view === v.key && <span className="pl-line absolute inset-x-0 -bottom-px h-[3px] bg-brand" />}
+                    {view === v.key && <span className="pl-line absolute inset-x-0 h-[3px] bg-brand max-sm:-top-px sm:-bottom-px" />}
                   </button>
                 </Fragment>
               ))}
-              <span className="ml-auto flex shrink-0 items-stretch gap-x-[11px] pl-1 sm:gap-x-6">
+              <span className={`ml-auto flex shrink-0 items-stretch sm:gap-x-6 sm:pl-1 ${view === "plan" ? "gap-x-[8px]" : "gap-x-[11px] pl-1"}`}>
                 {view === "plan" && (
                   <button type="button" data-caltoggle aria-pressed={calendarOn} aria-label="Calendar" title="Show the plan as a calendar" onClick={() => showCalendar(!calendarOn)}
                     className={`inline-flex items-center gap-[7px] text-sm font-bold transition-colors cursor-pointer ${calendarOn ? "text-brand-light" : "text-[#cbd5e1] hover:text-white"}`}><CalendarDays size={17} strokeWidth={2.25} /><span className="hidden sm:inline">Calendar</span></button>
@@ -1335,19 +1447,23 @@ export default function Planner() {
             )}
 
             {view === "parks" && (
-              <div data-parks className="pl-in">
+              <div data-parks className="pl-in relative">
                 <ParkGrid plan={plan} days={days} parkDays={parkDays} parkNo={parkNo} parkColor={parkColor} dayInfo={dayInfo} hoursAt={gridHours} openPark={openPark?.id ?? null}
-                  restDays={freeDays["Rest day"]} noted={noted} openDay={openDay}
+                  restDays={freeDays["Rest day"]} noted={noted} openDay={openDay} travel={travelDays}
                   onPaint={gridPaint} onMove={gridMove} onLock={(pid, locked) => dispatch({ t: "setPark", id: pid, patch: { locked } })}
-                  onOpen={pid => { setOpenDay(null); setOpen(o => (o?.kind === "park" && o.id === pid ? null : { kind: "park", id: pid })); }}
+                  onOpen={(pid, part) => { setOpenDay(null); setParkRow({ id: pid, part }); setOpen(o => (o?.kind === "park" && o.id === pid && parkRow?.part === part ? null : { kind: "park", id: pid })); }}
                   onDay={toggleDay} />
-                {openPark && <ParkPanel key={openPark.id} planId={id!} park={openPark} has={parkDays[openPark.id]?.length ?? 0} dispatch={dispatch} onClose={() => setOpen(null)} />}
-                {dayPanel}
+                {/* a park, opened: under its name, on the line it was opened from */}
+                {openPark && (
+                  <Pop name="park" sheet={!roomy} width={540} align="start" at={`${parkLine(openPark.id)} [data-name]`} or={`[data-gridrow="${openPark.id}"] [data-name]`} onAway={() => setOpen(null)}>
+                    <ParkPanel key={openPark.id} card planId={id!} park={openPark} has={parkDays[openPark.id]?.length ?? 0} dispatch={dispatch} onClose={() => setOpen(null)} />
+                  </Pop>
+                )}
+                {/* a day, opened from its date: beside the day, the cursor in its notes; on a phone it comes up from the foot of the screen */}
+                {dayOpen && <Pop name="day" sheet={!roomy} focus width={440} side="beside" at={`[data-head][data-date="${dayOpen}"]`} onAway={() => setOpenDay(null)}><div data-daypanel>{fold(dayOpen, true)}</div></Pop>}
                 <div className={`mt-4 flex flex-wrap items-center gap-x-8 gap-y-2 border-t ${HAIR} py-3.5`}>
                   <AddPark near={tripCentre()} has={feed => plan.parks.some(p => p.feed === feed)} onAdd={addPark} />
                   {autoParks.length > 0 && <button type="button" data-auto onClick={autoPlace} title="Puts every park that is not locked, and whose crowds we know, on its quietest open days" className="text-sm font-semibold text-brand transition-colors hover:text-brand-light cursor-pointer">Place on the quietest days</button>}
-                  {/* FOR TESTING: see testDays.ts */}
-                  {resetButton}
                 </div>
               </div>
             )}
@@ -1356,13 +1472,11 @@ export default function Planner() {
               <div data-stays className="pl-in">
                 <Route plan={plan} days={days} periods={periods} moves={moves} hue={cityHue} badge={badge} took={legTime} dispatch={dispatch} dispatchAll={dispatchAll}
                   openStay={open?.kind === "stay" ? open.id : null} onStay={sid => setOpen(o => (o?.kind === "stay" && o.id === sid ? null : { kind: "stay", id: sid }))}
-                  openLeg={open?.kind === "item" ? open.id : null} onLeg={lid => setOpen(o => (o?.kind === "item" && o.id === lid ? null : { kind: "item", id: lid }))}
-                  // FOR TESTING: see testDays.ts
-                  footer={resetButton} />
+                  openLeg={open?.kind === "item" ? open.id : null} onLeg={lid => setOpen(o => (o?.kind === "item" && o.id === lid ? null : { kind: "item", id: lid }))} />
               </div>
             )}
 
-            {view === "todo" && <TodoView plan={plan} todos={todos} periods={periods} hue={cityHue} badge={badge} dispatch={dispatch} onGo={goTodo} />}
+            {view === "todo" && <TodoView key={id} plan={plan} todos={todos} periods={periods} hue={cityHue} badge={badge} dispatch={dispatch} onGo={goTodo} />}
 
             {view === "notes" && notesView()}
 
@@ -1483,12 +1597,12 @@ function ItemEditor({ item, dispatch, onClose }: { item: PlanItem; dispatch: Dis
 }
 
 /** A park, opened under the grid: its tickets, its name, where its hours come from. */
-function ParkPanel({ planId, park, has, dispatch, onClose }: { planId: number; park: PlanPark; /** How many days the park has in the plan. */ has: number; dispatch: Dispatch; onClose: () => void }) {
+function ParkPanel({ planId, park, has, card = false, dispatch, onClose }: { planId: number; park: PlanPark; /** How many days the park has in the plan. */ has: number; /** It lies on a card over the page. */ card?: boolean; dispatch: Dispatch; onClose: () => void }) {
   const [feeds, setFeeds] = useState<{ key: string; name: string; where: string }[] | null>(null);
   useEffect(() => { api<{ parks: { key: string; name: string; where: string }[] }>("/api/live-parks").then(r => setFeeds(r.parks)).catch(() => setFeeds([])); }, []);
   const id = park.id;
   return (
-    <div data-parkpanel={id} className={`mt-5 border-t ${HAIR} pb-2 pt-4`}>
+    <div data-parkpanel={id} className={card ? "pl-in bg-[#131f35] px-4 pb-3.5 pt-3.5" : `mt-5 border-t ${HAIR} pb-2 pt-4`}>
       <div className="flex items-baseline justify-between gap-4">
         <h2 className="min-w-0 truncate text-xl font-black tracking-[-0.4px] text-white">{park.name}</h2>
         <button type="button" onClick={onClose} className="shrink-0 text-sm font-semibold text-white hover:text-brand-light cursor-pointer">Done</button>

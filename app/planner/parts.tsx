@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Bus, Camera, Car, Coffee, Footprints, MapPin, Plane, Ship, StickyNote, TrainFront, TramFront } from "lucide-react";
 import { weekday, type PlanItem, type PlanOp, type PlanPark, type PlanStay, type TravelMode } from "@/app/lib/tripPlan";
 import type { DayInfo } from "@/app/lib/parkCalendar";
@@ -162,6 +163,144 @@ export function Field({ value, onCommit, placeholder, className = "", type = "te
       // With suggestions, Enter may be choosing one: the field is left a moment later, when it is in.
       if (list) window.setTimeout(() => el.blur(), 0); else el.blur();
     }} />;
+}
+
+/**
+ * What is open closes at a click beside it, and that click does nothing else: the square behind
+ * it is not painted, nothing else opens. `inside`: what may be clicked while it is open (the thing
+ * itself, and what opens another of its kind). What is being typed is saved first.
+ *
+ * A mouse closes it as the button goes down, so nothing under it sees the press; a finger closes it
+ * with its tap, so the page can still be scrolled with the thing open.
+ */
+export function useAway(on: boolean, inside: (t: Element) => boolean, close: () => void) {
+  const fn = useRef({ inside, close });
+  fn.current = { inside, close };
+  useEffect(() => {
+    if (!on) return;
+    const beside = (t: EventTarget | null) => t instanceof Element && t !== document.documentElement && !fn.current.inside(t);
+    const eat = (e: Event) => { e.stopPropagation(); e.preventDefault(); };
+    const shut = () => { (document.activeElement as HTMLElement | null)?.blur?.(); fn.current.close(); };
+    const down = (e: PointerEvent) => {
+      if (e.pointerType !== "mouse" || e.button !== 0 || !beside(e.target)) return;
+      eat(e);
+      // The click that follows belongs to this press: it is not a click on what lies there.
+      const drop = () => { window.removeEventListener("click", click, true); window.removeEventListener("pointerdown", drop, true); };
+      const click = (c: Event) => { eat(c); drop(); };
+      window.addEventListener("click", click, true);
+      window.setTimeout(() => window.addEventListener("pointerdown", drop, true), 0);
+      shut();
+    };
+    const click = (e: MouseEvent) => { if (beside(e.target)) { eat(e); shut(); } };
+    document.addEventListener("pointerdown", down, true);
+    document.addEventListener("click", click, true);
+    return () => { document.removeEventListener("pointerdown", down, true); document.removeEventListener("click", click, true); };
+  }, [on]);
+}
+/** While a card or a sheet is open these still take a click: the card itself, what opens another one, the top line, the pages, and a ticket shown over it all. */
+const STAYS_OPEN = "[data-pop], [data-sheet], [data-opens], [data-mast], [data-view], [data-ticketview]";
+
+/** What a step back (or forward again) changed comes on screen and lights up once. */
+export const flash = (sels: string[]) => window.setTimeout(() => {
+  const els = [...new Set(sels.map(s => document.querySelector<HTMLElement>(s)).filter((el): el is HTMLElement => !!el))];
+  const r = els[0]?.getBoundingClientRect();
+  if (r && (r.top < 150 || r.bottom > window.innerHeight - 90 || r.left < 0 || r.right > window.innerWidth)) els[0].scrollIntoView({ block: "center", inline: "center", behavior: "smooth" });
+  const lit = { outline: "2px solid #F8941E", outlineOffset: "2px" };
+  for (const el of els) el.animate([lit, { ...lit, offset: 0.55 }, { outline: "2px solid rgba(248,148,30,0)", outlineOffset: "2px" }], { duration: 1400, easing: "ease-out" });
+}, 110);
+
+/**
+ * What opens, opens where it was clicked: a card at the thing itself (`at`, looked for in the box
+ * the card stands in, the nearest one that is `relative`), lying over the page. Nothing moves to
+ * make room for it. `or`: where it stands when that thing is not there. `side`: "below", under the thing, on its middle or (`align`) from its left
+ * edge; "beside", to the right of it from its foot down, or to the left where the right has no
+ * room. The card stays inside its box, follows the thing when the page is laid out again, and
+ * comes on screen when it opens.
+ */
+export function Pop({ sheet = false, ...card }: {
+  at: string; or?: string; side?: "below" | "beside"; align?: "center" | "start"; width: number; name?: string; children: React.ReactNode;
+  /** On a phone: it comes up from the foot of the screen instead, and the page stays where it is. */
+  sheet?: boolean;
+  /** The first field in it takes the cursor as it opens: what is typed lands there. */
+  focus?: boolean;
+  /** A click beside it. */
+  onAway?: () => void;
+}) {
+  return sheet ? <Sheet name={card.name} onAway={card.onAway}>{card.children}</Sheet> : <Card {...card} />;
+}
+
+function Card({ at, or, side = "below", align = "center", width, name, focus = false, onAway, children }: {
+  at: string; or?: string; side?: "below" | "beside"; align?: "center" | "start"; width: number; name?: string; focus?: boolean; onAway?: () => void; children: React.ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  useAway(!!onAway, t => !!t.closest(STAYS_OPEN), () => onAway?.());
+  const place = useRef(() => {});
+  place.current = () => {
+    const el = ref.current, host = el?.offsetParent as HTMLElement | null;
+    const thing = host?.querySelector<HTMLElement>(at) ?? (or ? host?.querySelector<HTMLElement>(or) : null);
+    if (!el || !host || !thing) return;
+    const h = host.getBoundingClientRect(), r = thing.getBoundingClientRect(), w = el.offsetWidth;
+    let left = side === "beside" ? (r.right + 6 + w <= h.right ? r.right + 6 : r.left - 6 - w) : align === "start" ? r.left : r.left + r.width / 2 - w / 2;
+    left = Math.max(h.left, Math.min(left, h.right - w));
+    const next = { left: Math.round(left - h.left), top: Math.round(r.bottom + 6 - h.top) };
+    setPos(p => (p && p.left === next.left && p.top === next.top ? p : next));
+  };
+  // Where the thing stands is read again whenever the page is drawn, and once more when what moves has come to rest.
+  useLayoutEffect(() => {
+    place.current();
+    const t = window.setTimeout(() => place.current(), 400);
+    return () => window.clearTimeout(t);
+  });
+  useEffect(() => {
+    const host = ref.current?.offsetParent;
+    const run = () => place.current();
+    const seen = host ? new ResizeObserver(run) : null;
+    if (host) { seen?.observe(host); host.addEventListener("scroll", run, true); }
+    window.addEventListener("resize", run);
+    return () => { seen?.disconnect(); host?.removeEventListener("scroll", run, true); window.removeEventListener("resize", run); };
+  }, []);
+  useEffect(() => {
+    const t = window.setTimeout(() => ref.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }), 90);
+    return () => window.clearTimeout(t);
+  }, [at]);
+  // The cursor stands in its first field once it is in place (a thing that is not shown yet takes no cursor).
+  const shown = !!pos;
+  useEffect(() => {
+    if (focus && shown) ref.current?.querySelector<HTMLElement>("textarea, input:not([type=file])")?.focus({ preventScroll: true });
+  }, [focus, shown, at]);
+  return (
+    <div ref={ref} data-pop={name} className="absolute z-30 max-w-full overflow-hidden rounded-[6px] shadow-[0_18px_44px_rgba(0,0,0,0.6)]"
+      style={{ width, left: pos?.left ?? 0, top: pos?.top ?? 0, visibility: pos ? "visible" : "hidden", scrollMarginTop: 150, scrollMarginBottom: 16 }}>
+      {children}
+    </div>
+  );
+}
+
+/**
+ * On a phone: what is opened comes up from the foot of the screen, over the page, which stays
+ * where it is. A tap beside it closes it. It stands on top of the keyboard when that is up.
+ */
+function Sheet({ name, onAway, children }: { name?: string; onAway?: () => void; children: React.ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useAway(!!onAway, t => !!t.closest(STAYS_OPEN), () => onAway?.());
+  useEffect(() => {
+    const vv = window.visualViewport, el = ref.current;
+    if (!vv || !el) return;
+    const fit = () => {
+      el.style.bottom = `${Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop))}px`;
+      el.style.maxHeight = `${Math.round(vv.height * 0.86)}px`;
+    };
+    fit();
+    vv.addEventListener("resize", fit); vv.addEventListener("scroll", fit);
+    return () => { vv.removeEventListener("resize", fit); vv.removeEventListener("scroll", fit); };
+  }, []);
+  return createPortal(
+    <div ref={ref} data-sheet={name} className="pl-up fixed inset-x-0 bottom-0 z-[70] mx-auto max-h-[86dvh] max-w-[560px] overflow-y-auto overscroll-contain rounded-t-[14px] bg-[#16253f] pb-[max(8px,env(safe-area-inset-bottom))] pt-1 shadow-[0_-14px_40px_rgba(0,0,0,0.6)]">
+      {children}
+    </div>,
+    document.body,
+  );
 }
 
 export const TextButton = ({ onClick, children, className = "" }: { onClick: () => void; children: React.ReactNode; className?: string }) => (
