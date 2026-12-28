@@ -29,6 +29,11 @@ const RETRY_STEPS_MS = [2000, 4000, 8000, 15000];
 
 type Snapshot = { state: ChecklistState; rev: number };
 // Omit that keeps the union apart, so each operation keeps its own fields.
+/** The phone's time zone, for clock times written into notes. */
+function phoneTz(): string | undefined {
+  try { return Intl.DateTimeFormat().resolvedOptions().timeZone; } catch { return undefined; }
+}
+
 type OpInput = ChecklistOp extends infer O ? (O extends ChecklistOp ? Omit<O, "id" | "at"> : never) : never;
 
 function outboxKey(slug: string) {
@@ -302,9 +307,10 @@ export function useChecklistSync(checklist: Checklist) {
     queueBoard(qid: string, board: number | null) {
       enqueue({ t: "qboard", qid, board });
     },
-    /** Logs the queue with the real wait, and counts the ride. */
-    queueLog(qid: string, item: string, real: number, board: number | null) {
-      enqueue({ t: "qlog", qid, real, board });
+    /** Logs the queue with the real wait (it goes into the practicality note, timed in `tz`), and counts the ride. */
+    queueLog(qid: string, item: string, real: number, board: number | null, tz?: string) {
+      const zone = tz || phoneTz();
+      enqueue({ t: "qlog", qid, real, board, ...(zone ? { tz: zone } : {}) });
       enqueue({ t: "ride", item, delta: 1, rid: randomId() });
     },
     queueCancel(qid: string) {
@@ -316,8 +322,7 @@ export function useChecklistSync(checklist: Checklist) {
     },
     timer(t: "start" | "pause" | "resume" | "complete") {
       if (t === "complete") {
-        let tz: string | undefined;
-        try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone; } catch { tz = undefined; }
+        const tz = phoneTz();
         // A visit never started still completes: it starts now and ends now.
         if (current().sessions.length === 0) enqueue({ t: "start" });
         enqueue({ t: "complete", ...(tz ? { tz } : {}) });

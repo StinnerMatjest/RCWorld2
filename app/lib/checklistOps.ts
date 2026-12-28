@@ -51,7 +51,7 @@ export type ChecklistOp =
   | { id: string; t: "lineEdit"; key: string; from: string; to: string; at: string }
   | { id: string; t: "qstart"; qid: string; item: string; board: number | null; at: string }
   | { id: string; t: "qboard"; qid: string; board: number | null; at: string }
-  | { id: string; t: "qlog"; qid: string; real: number; board: number | null; at: string }
+  | { id: string; t: "qlog"; qid: string; real: number; board: number | null; tz?: string; at: string }
   | { id: string; t: "qcancel"; qid: string; at: string }
   /** Live ride status (server): a ride went down, came back up, or was seen open or closed. */
   | { id: string; t: "down"; did: string; ride: string; item: string | null; at: string }
@@ -69,6 +69,7 @@ const MAX_RIDE_LOG = 300;
 /** The review categories the visit writes into on its own (keys as in RatingModal). */
 export const RIDE_OPERATIONS = "rideOperations";
 export const PARK_MANAGEMENT = "parkManagement";
+export const PARK_PRACTICALITY = "parkPracticality";
 
 /** A ride is "closed all day" once the live status showed it closed this often, over this long, and never open. */
 const CLOSED_POLLS = 3;
@@ -216,9 +217,15 @@ export function applyChecklistOps(state: ChecklistState, ops: readonly Checklist
       case "qboard":
         editQueue(op.qid, (q) => ({ ...q, board: op.board }));
         break;
-      case "qlog":
-        editQueue(op.qid, (q) => (isOpenQueue(q) ? { ...q, real: op.real, board: op.board, end: op.at } : q));
+      case "qlog": {
+        const q = queues.find(x => x.id === op.qid);
+        if (!q || !isOpenQueue(q)) break;
+        editQueue(op.qid, (x) => ({ ...x, real: op.real, board: op.board, end: op.at }));
+        // The wait goes straight into the practicality note, to have when the review is written.
+        const name = coasterName(items.find(i => i.id === q.item)?.label ?? "");
+        if (name) addLine(PARK_PRACTICALITY, `${name}: waited ${plural(op.real, "minute")}${op.tz ? ` from ${clockTime(q.start, op.tz)}` : ""}${op.board ? ` (posted ${op.board})` : ""}.`);
         break;
+      }
       case "qcancel":
         editQueue(op.qid, (q) => (isOpenQueue(q) ? { ...q, cancelled: true } : q));
         break;
@@ -374,7 +381,7 @@ export function parseChecklistOp(raw: unknown): ChecklistOp | null {
     case "qlog": {
       const board = minutes(o.board), real = minutes(o.real);
       if (!str(o.qid, 80) || board === undefined || real == null) return null;
-      return { id, t: "qlog", qid: o.qid, real, board, at };
+      return { id, t: "qlog", qid: o.qid, real, board, ...(tz ? { tz } : {}), at };
     }
     case "qcancel":
       if (!str(o.qid, 80)) return null;

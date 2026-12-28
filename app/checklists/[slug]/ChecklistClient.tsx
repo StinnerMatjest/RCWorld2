@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import type { Checklist, ChecklistItem, ChecklistQueue } from "@/app/types";
 import AuthenticationModal from "@/app/components/admin/AuthenticationModal";
@@ -114,6 +114,10 @@ export default function ChecklistClient({ checklist }: { checklist: Checklist })
 
   const running = sessions.length > 0 && !sessions[sessions.length - 1].end && !finished;
   const paused = sessions.length > 0 && !running && !finished;
+  /** Nothing can be done in the checklist before the visit is started: it can be read, not pressed. */
+  const locked = !finished && sessions.length === 0;
+  const body = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (body.current) body.current.inert = locked; }, [locked]);
   const elapsedAt = (now: number) => finished
     ? view.duration
     : sessions.reduce((sum, s) => sum + Math.max(0, Math.floor(((s.end ? Date.parse(s.end) : now) - Date.parse(s.start)) / 1000)), 0);
@@ -179,7 +183,9 @@ export default function ChecklistClient({ checklist }: { checklist: Checklist })
 
   return (
     <div className="min-h-screen bg-[#0f172a] text-slate-50">
-      <div className="mx-auto flex min-h-screen max-w-xl flex-col pb-28">
+      {/* A press on the locked checklist lands here, on what is behind it. */}
+      <div className="mx-auto flex min-h-screen max-w-xl flex-col pb-28"
+        onClick={locked ? (e) => { if (e.target === e.currentTarget) setToast({ text: "Start the visit first" }); } : undefined}>
         {/* ── Park and time ── */}
         <header className="px-4 pt-5 pb-4">
           <Link href="/checklists" className="text-[11px] font-bold uppercase tracking-[0.14em] text-slate-500 hover:text-slate-300">‹ Checklists</Link>
@@ -216,7 +222,7 @@ export default function ChecklistClient({ checklist }: { checklist: Checklist })
           ))}
         </nav>
 
-        <div className="px-4">
+        <div ref={body} className={`px-4 ${locked ? "pointer-events-none opacity-40" : ""}`}>
           {tab === "coasters" && (
             <div className="pt-1.5">
               {coasters.map(c => {
@@ -464,7 +470,7 @@ export default function ChecklistClient({ checklist }: { checklist: Checklist })
       </div>
 
       {/* Everything ticked off: complete from any tab. */}
-      {allDone && !finished && tab !== "checklist" && (
+      {allDone && !finished && !locked && tab !== "checklist" && (
         <div className="fixed inset-x-0 bottom-0 z-30 border-t border-[#2b3a57] bg-[#16223a] px-4 pt-3 pb-[calc(12px+env(safe-area-inset-bottom,0px))]">
           <div className="mx-auto flex max-w-xl items-center gap-3">
             <span className="flex-1 text-sm text-slate-300">Everything is ticked off</span>
@@ -512,7 +518,7 @@ export default function ChecklistClient({ checklist }: { checklist: Checklist })
                 <p className="mt-1.5 text-[13.5px] leading-snug text-slate-400">Forgot to stop the timer? Set your real wait before it&apos;s logged.</p>
                 <Adjust label="Your wait" sub={`Timer says ${sheet.timer} min`} value={sheet.real} step={1} onChange={(v) => setSheet({ ...sheet, real: v })} />
                 <SheetButtons primary="Log the queue and the ride" onPrimary={() => {
-                  actions.queueLog(sheet.qid, sheet.item, sheet.real, sheet.board);
+                  actions.queueLog(sheet.qid, sheet.item, sheet.real, sheet.board, live?.tz ?? undefined);
                   const c = items.find(i => i.id === sheet.item);
                   setToast({ text: `${nameOf(sheet.item)} · ${sheet.real} min logged, ride ${(c?.rideCount || 0) + 1} counted` });
                   setSheet(null);
