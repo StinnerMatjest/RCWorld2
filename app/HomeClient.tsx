@@ -708,7 +708,7 @@ const Home = ({ initialRatings, initialParks, initialAdminMode, initialIsMobile 
       ]);
 
       setParks(Array.isArray(parksData.parks) ? parksData.parks : []);
-      setRatings(Array.isArray(ratingsData.ratings) ? ratingsData.ratings : []);
+      setRatings(Array.isArray(ratingsData.ratings) ? [...ratingsData.ratings, ...(Array.isArray(ratingsData.teasers) ? ratingsData.teasers : [])] : []);
       setError(null);
     } catch (err) {
       console.error(err);

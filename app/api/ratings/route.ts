@@ -80,7 +80,27 @@ export async function GET(req: NextRequest) {
       warnings: row.warnings as RatingWarningType[],
     }));
 
-    return NextResponse.json({ ratings }, { status: 200 });
+    // A park whose only visits are drafts is shown to visitors as a "Review in
+    // progress" card. For that the front page gets the newest draft's overall
+    // score and nothing else of it: no category scores, texts or warnings.
+    // Kept apart from `ratings`, so nothing else that reads this list sees a draft.
+    let teasers: Visit[] = [];
+    if (!admin) {
+      const t = await pool.query(`
+        SELECT DISTINCT ON (v.park_id) v.id, v.date, v.overall, v.park_id
+        FROM visits v
+        WHERE v.published = FALSE
+          AND NOT EXISTS (SELECT 1 FROM visits x WHERE x.park_id = v.park_id AND x.published = TRUE)
+        ORDER BY v.park_id, v.date DESC, v.id DESC
+      `);
+      teasers = t.rows.map((row) => ({
+        id: row.id, date: row.date, parkId: row.park_id, overall: Number(row.overall) || 0, published: false,
+        parkAppearance: 0, bestCoaster: 0, coasterDepth: 0, waterRides: 0, flatridesAndDarkrides: 0, food: 0,
+        snacksAndDrinks: 0, parkPracticality: 0, rideOperations: 0, parkManagement: 0, warnings: [],
+      }));
+    }
+
+    return NextResponse.json({ ratings, teasers }, { status: 200 });
   } catch (error) {
     console.error("Database query error:", error);
     return NextResponse.json({ error: "Failed to fetch ratings" }, { status: 500 });

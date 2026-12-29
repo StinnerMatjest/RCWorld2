@@ -42,8 +42,10 @@ async function getInitialData(adminCookie: string | null): Promise<{ ratings?: V
     ]);
     if (!ratingsRes.ok || !parksRes.ok) return {};
     const [ratingsData, parksData] = await Promise.all([ratingsRes.json(), parksRes.json()]);
+    // Visitors also get the "Review in progress" entries: a draft's overall score for a park with nothing published.
+    const teasers: Visit[] = Array.isArray(ratingsData.teasers) ? ratingsData.teasers : [];
     return {
-      ratings: Array.isArray(ratingsData.ratings) ? ratingsData.ratings : undefined,
+      ratings: Array.isArray(ratingsData.ratings) ? [...ratingsData.ratings, ...teasers] : undefined,
       parks: Array.isArray(parksData.parks) ? parksData.parks : undefined,
     };
   } catch {
