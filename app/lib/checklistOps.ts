@@ -45,10 +45,10 @@ export type ChecklistOp =
   | { id: string; t: "ride"; item: string; delta: 1 | -1; rid?: string; when?: string; at: string }
   /** A whole note (the review modal's editor). */
   | { id: string; t: "note"; key: string; value: string; at: string }
-  /** One line added to the end of a note. */
-  | { id: string; t: "line"; key: string; text: string; at: string }
-  /** One line of a note changed (`to` empty: removed). */
-  | { id: string; t: "lineEdit"; key: string; from: string; to: string; at: string }
+  /** One comment added to a note; `kind` is the thumb picked for it. */
+  | { id: string; t: "line"; key: string; text: string; kind?: "up" | "down"; at: string }
+  /** One comment of a note changed (`to` empty: removed). Without `kind` the comment keeps its thumb. */
+  | { id: string; t: "lineEdit"; key: string; from: string; to: string; kind?: "up" | "down" | "none"; at: string }
   | { id: string; t: "qstart"; qid: string; item: string; board: number | null; at: string }
   | { id: string; t: "qboard"; qid: string; board: number | null; at: string }
   | { id: string; t: "qlog"; qid: string; real: number; board: number | null; tz?: string; at: string }
@@ -117,16 +117,82 @@ function laterIso(a: string, b: string): string {
 /** A coaster item's name ("Take picture of Toutatis" -> "Toutatis"). */
 export const coasterName = (label: string) => label.replace(/^take (a )?picture of /i, "").trim();
 
-/** A note's lines, as the checklist shows them. */
-export function noteLines(note: string | undefined): string[] {
-  return (note ?? "").split("\n").map(l => l.trim()).filter(Boolean);
+/**
+ * A note is plain text, one comment per line. A comment starts with its mark
+ * (thumb up, thumb down, or written by the visit itself; none: unmarked), and a
+ * line break inside a comment is stored as an indented line, so the comment stays
+ * one. The text reads as it is in the review, which edits the note as a whole.
+ */
+export type NoteKind = "up" | "down" | "auto";
+export type NoteComment = { kind: NoteKind | null; text: string };
+
+const NOTE_MARK: Record<NoteKind, string> = { up: "👍", down: "👎", auto: "🤖" };
+const NOTE_KINDS = Object.keys(NOTE_MARK) as NoteKind[];
+/** Lines the visit wrote before comments had marks. */
+const AUTO_LINE = /: waited \d+ minutes?\b.*\.$|\bwas down for \d+ minutes? \(|\band was still down when we left\.$|\bwas closed (?:all day|for refurbishment)\.$|^Real waits were \d+% longer than posted\b/;
+
+/** A comment's text, its lines trimmed and empty ones dropped. */
+const commentBody = (text: string) => text.split("\n").map(l => l.trim()).filter(Boolean).join("\n");
+
+/** A comment given as text, which may start with its mark. */
+function unmarked(text: string): NoteComment {
+  const body = commentBody(text);
+  const kind = NOTE_KINDS.find(k => body.startsWith(`${NOTE_MARK[k]} `)) ?? null;
+  return { kind, text: kind ? commentBody(body.slice(NOTE_MARK[kind].length)) : body };
 }
 
-/** The note with one more line at the end (a line already there is not added twice). */
-function withLine(note: string | undefined, text: string): string {
+/** The lines a comment is stored as. */
+function commentLines(kind: NoteKind | null, text: string): string[] {
+  const [first, ...rest] = commentBody(text).split("\n");
+  if (!first) return [];
+  return [kind ? `${NOTE_MARK[kind]} ${first}` : first, ...rest.map(l => `  ${l}`)];
+}
+
+/** A note's comments, each with the lines of the note it covers (`from` up to `to`). */
+function parseNote(note: string | undefined): { lines: string[]; comments: (NoteComment & { from: number; to: number })[] } {
+  const lines = (note ?? "").split("\n");
+  const comments: (NoteComment & { from: number; to: number })[] = [];
+  let open = false; // an indented line continues the comment right above it
+  lines.forEach((raw, i) => {
+    if (!raw.trim()) { open = false; return; }
+    const last = comments[comments.length - 1];
+    if (open && last && /^\s/.test(raw)) {
+      last.text += `\n${raw.trim()}`;
+      last.to = i + 1;
+      return;
+    }
+    const c = unmarked(raw);
+    comments.push({ kind: c.kind ?? (AUTO_LINE.test(c.text) ? "auto" : null), text: c.text, from: i, to: i + 1 });
+    open = true;
+  });
+  return { lines, comments };
+}
+
+/** A note's comments, as the checklist shows them. */
+export function noteComments(note: string | undefined): NoteComment[] {
+  return parseNote(note).comments.map(({ kind, text }) => ({ kind, text }));
+}
+
+const joinNote = (lines: string[]) => lines.join("\n").replace(/\n{3,}/g, "\n\n").replace(/^\n+|\s+$/g, "");
+
+/**
+ * The note with one more comment (one already there is not added twice). What
+ * the visit writes itself stays together: it goes after the last such comment,
+ * and a written comment goes after the last written one.
+ */
+function withComment(note: string | undefined, kind: NoteKind | null, text: string): string {
   const cur = note ?? "";
-  if (noteLines(cur).includes(text.trim())) return cur;
-  return cur.trim() ? `${cur.replace(/\s+$/, "")}\n${text.trim()}` : text.trim();
+  const add = commentLines(kind, text);
+  if (add.length === 0) return cur;
+  const { lines, comments } = parseNote(cur);
+  const body = commentBody(text);
+  if (comments.some(c => c.text === body)) return cur;
+  const isAuto = (c: NoteComment) => c.kind === "auto";
+  const same = comments.filter(c => isAuto(c) === (kind === "auto"));
+  const end = comments.length ? comments[comments.length - 1].to : 0;
+  const at = same.length ? same[same.length - 1].to : kind === "auto" ? end : (comments[0]?.from ?? 0);
+  lines.splice(at, 0, ...add);
+  return joinNote(lines);
 }
 
 /** Clock time in the park's (or the phone's) time zone. */
@@ -161,7 +227,9 @@ export function applyChecklistOps(state: ChecklistState, ops: readonly Checklist
     if (!itemsCopied) { items = items.slice(); itemsCopied = true; }
     items[idx] = fn({ ...items[idx] });
   };
-  const addLine = (key: string, text: string) => { notes = { ...notes, [key]: withLine(notes[key], text) }; };
+  const addComment = (key: string, kind: NoteKind | null, text: string) => { notes = { ...notes, [key]: withComment(notes[key], kind, text) }; };
+  /** What the visit writes into a note on its own. */
+  const addLine = (key: string, text: string) => addComment(key, "auto", text);
   const editQueue = (qid: string, fn: (q: ChecklistQueue) => ChecklistQueue) => {
     queues = queues.map(q => (q.id === qid ? fn({ ...q }) : q));
   };
@@ -197,16 +265,24 @@ export function applyChecklistOps(state: ChecklistState, ops: readonly Checklist
       case "note":
         notes = { ...notes, [op.key]: op.value };
         break;
-      case "line":
-        addLine(op.key, op.text);
+      case "line": {
+        const c = unmarked(op.text);
+        addComment(op.key, op.kind ?? c.kind, c.text);
         break;
+      }
       case "lineEdit": {
-        const lines = (notes[op.key] ?? "").split("\n");
-        const idx = lines.findIndex(l => l.trim() === op.from.trim());
-        if (idx === -1) break;
-        if (op.to.trim()) lines[idx] = op.to.trim();
-        else lines.splice(idx, 1);
-        notes = { ...notes, [op.key]: lines.join("\n").replace(/\n{3,}/g, "\n\n").trim() };
+        const { lines, comments } = parseNote(notes[op.key]);
+        const from = unmarked(op.from).text;
+        const old = comments.find(c => c.text === from);
+        const to = unmarked(op.to);
+        if (!old) {
+          // The other phone changed or removed it meanwhile: new wording is kept as a comment of its own, never dropped.
+          if (to.text && to.text !== from) addComment(op.key, op.kind === "none" ? null : op.kind ?? to.kind, to.text);
+          break;
+        }
+        const kind = op.kind === "none" ? null : op.kind ?? to.kind ?? old.kind;
+        lines.splice(old.from, old.to - old.from, ...commentLines(kind, to.text));
+        notes = { ...notes, [op.key]: joinNote(lines) };
         break;
       }
       case "qstart":
@@ -364,10 +440,10 @@ export function parseChecklistOp(raw: unknown): ChecklistOp | null {
       return { id, t: "note", key: o.key, value: o.value.slice(0, MAX_NOTE_LENGTH), at };
     case "line":
       if (typeof o.key !== "string" || !NOTE_KEY.test(o.key) || !str(o.text, MAX_LINE_LENGTH) || !o.text.trim()) return null;
-      return { id, t: "line", key: o.key, text: o.text, at };
+      return { id, t: "line", key: o.key, text: o.text, ...(o.kind === "up" || o.kind === "down" ? { kind: o.kind } : {}), at };
     case "lineEdit":
       if (typeof o.key !== "string" || !NOTE_KEY.test(o.key) || !str(o.from, MAX_LINE_LENGTH) || typeof o.to !== "string" || o.to.length > MAX_LINE_LENGTH) return null;
-      return { id, t: "lineEdit", key: o.key, from: o.from, to: o.to, at };
+      return { id, t: "lineEdit", key: o.key, from: o.from, to: o.to, ...(o.kind === "up" || o.kind === "down" || o.kind === "none" ? { kind: o.kind } : {}), at };
     case "qstart": {
       const board = minutes(o.board);
       if (!str(o.qid, 80) || !str(o.item, 120) || board === undefined) return null;

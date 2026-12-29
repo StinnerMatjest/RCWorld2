@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import Link from "next/link";
 import type { Checklist, ChecklistItem, ChecklistQueue } from "@/app/types";
 import AuthenticationModal from "@/app/components/admin/AuthenticationModal";
-import { clockTime, coasterName, noteLines, PARK_PICK } from "@/app/lib/checklistOps";
+import { clockTime, coasterName, noteComments, PARK_PICK, type NoteComment, type NoteKind } from "@/app/lib/checklistOps";
 import { likeness } from "@/app/lib/parkLive";
 import { useChecklistSync, type SyncStatus } from "./useChecklistSync";
 
@@ -21,6 +21,13 @@ const NOTE_CATEGORIES = [
   { key: "rideOperations", label: "Ride operations" },
   { key: "parkManagement", label: "Park management" },
 ] as const;
+
+/** The comment being written: a new one (`from` null) or one already in the note. `id` tells one sitting from the next. */
+type Edit = { id: number; key: string; from: string | null; was: NoteKind | null; kind: NoteKind | null; draft: string };
+const THUMB = { up: "👍", down: "👎" } as const;
+/** The park entrance is photographed both ways, like the coasters. */
+const ENTRANCE = "pic-entrance";
+const taskDone = (t: ChecklistItem) => !!t.skipped || (!!t.checked && (t.id !== ENTRANCE || !!t.photoV));
 
 type Tab = "coasters" | "notes" | "queues" | "checklist";
 const TABS: { id: Tab; label: string }[] = [
@@ -99,9 +106,12 @@ export default function ChecklistClient({ checklist }: { checklist: Checklist })
 
   const [tab, setTab] = useState<Tab>("coasters");
   const [openCat, setOpenCat] = useState<string | null>(null);
-  const [adding, setAdding] = useState(false);
-  const [editing, setEditing] = useState<{ key: string; line: string } | null>(null);
-  const [draft, setDraft] = useState("");
+  const [edit, setEditState] = useState<Edit | null>(null);
+  const editRef = useRef<Edit | null>(null);
+  const setEdit = useCallback((e: Edit | null) => { editRef.current = e; setEditState(e); }, []);
+  const editCount = useRef(0);
+  const notesRef = useRef(notes);
+  useEffect(() => { notesRef.current = notes; }, [notes]);
   const [sheet, setSheet] = useState<Sheet | null>(null);
   const [toast, setToast] = useState<{ text: string; undo?: () => void } | null>(null);
   const [showLogin, setShowLogin] = useState(false);
@@ -139,7 +149,7 @@ export default function ChecklistClient({ checklist }: { checklist: Checklist })
 
   // What is still open before the visit is complete.
   const missingPhotos = coasters.filter(c => !c.skipped).reduce((n, c) => n + (c.checked ? 0 : 1) + (c.photoV ? 0 : 1), 0);
-  const openTasks = [...photoTasks, ...otherTasks].filter(t => !t.checked && !t.skipped);
+  const openTasks = [...photoTasks, ...otherTasks].filter(t => !taskDone(t));
   const allDone = missingPhotos === 0 && openTasks.length === 0;
 
   const nameOf = (id: string) => coasterName(items.find(i => i.id === id)?.label ?? "");
@@ -162,12 +172,35 @@ export default function ChecklistClient({ checklist }: { checklist: Checklist })
     actions.rideRemove(r.item, r.id);
     setToast({ text: `${r.name} at ${time(r.at)} removed`, undo: () => actions.rideAdd(r.item, { rid: r.id, when: r.at }) });
   }
-  function saveLine() {
-    if (!openCat) return;
-    if (editing) actions.editLine(editing.key, editing.line, draft);
-    else actions.addLine(openCat, draft);
-    setAdding(false); setEditing(null); setDraft("");
-  }
+  /** Saves the comment being written. Nothing has to be pressed: it runs whenever the comment is left. */
+  const saveEdit = useCallback(() => {
+    const e = editRef.current;
+    if (!e) return;
+    setEdit(null);
+    const text = e.draft.trim();
+    const kind = e.kind === "auto" ? undefined : e.kind;
+    if (e.from !== null && text === e.from && e.kind === e.was) return;
+    // A changed comment the other phone removed meanwhile is kept as a new one.
+    const there = e.from !== null && noteComments(notesRef.current[e.key]).some(c => c.text === e.from);
+    if (e.from !== null && there) actions.editLine(e.key, e.from, text, kind);
+    else actions.addLine(e.key, text, kind);
+  }, [actions, setEdit]);
+  const startEdit = (key: string, c: NoteComment | null) => {
+    saveEdit();
+    setEdit({ id: (editCount.current += 1), key, from: c?.text ?? null, was: c?.kind ?? null, kind: c?.kind ?? null, draft: c?.text ?? "" });
+  };
+  // Putting the phone away or leaving the page saves it too.
+  useEffect(() => {
+    const onHide = () => { if (document.visibilityState === "hidden") saveEdit(); };
+    const onLeave = () => saveEdit();
+    document.addEventListener("visibilitychange", onHide);
+    window.addEventListener("pagehide", onLeave);
+    return () => {
+      document.removeEventListener("visibilitychange", onHide);
+      window.removeEventListener("pagehide", onLeave);
+      saveEdit();
+    };
+  }, [saveEdit]);
   function complete() {
     actions.timer("complete");
     setSheet({ kind: "done" });
@@ -214,7 +247,7 @@ export default function ChecklistClient({ checklist }: { checklist: Checklist })
         <nav className="sticky top-0 z-20 flex border-b border-slate-400/15 bg-[#0f172a]" role="tablist">
           {TABS.map(t => (
             <button key={t.id} type="button" role="tab" aria-selected={tab === t.id}
-              onClick={() => { setTab(t.id); setAdding(false); setEditing(null); }}
+              onClick={() => { saveEdit(); setTab(t.id); }}
               className={`flex-1 border-b-2 py-3.5 text-[11.5px] font-bold uppercase tracking-[0.14em] cursor-pointer ${tab === t.id ? "border-brand text-slate-50" : "border-transparent text-slate-500"}`}>
               {t.label}
               {t.id === "queues" && openQueue && <span className="ml-1.5 inline-block h-1.5 w-1.5 rounded-full bg-brand align-[2px]" aria-label="In a queue" />}
@@ -247,8 +280,10 @@ export default function ChecklistClient({ checklist }: { checklist: Checklist })
                         <button type="button" onClick={() => minusRide(c)} disabled={n === 0} aria-label={`One ride less on ${name}`}
                           className="flex h-[34px] w-[34px] items-center justify-center rounded-full bg-slate-800 text-[19px] font-bold leading-none text-slate-300 disabled:bg-transparent disabled:text-slate-700 cursor-pointer disabled:cursor-default">−</button>
                         <span className={`w-[30px] text-center text-base font-bold tabular-nums ${n ? "text-slate-50" : "text-slate-600"}`}>{n}</span>
-                        <button type="button" onClick={() => plusRide(c)} aria-label={`One more ride on ${name}`}
-                          className="flex h-[34px] w-[34px] items-center justify-center rounded-full bg-brand text-[19px] font-bold leading-none text-slate-900 active:bg-brand-light cursor-pointer">+</button>
+                        {/* In a queue the ride is counted by "We're on": + would count it twice. */}
+                        <button type="button" aria-disabled={!!openQueue} aria-label={`One more ride on ${name}`}
+                          onClick={() => (openQueue ? setToast({ text: `Finish the ${nameOf(openQueue.item)} queue first` }) : plusRide(c))}
+                          className={`flex h-[34px] w-[34px] items-center justify-center rounded-full text-[19px] font-bold leading-none cursor-pointer ${openQueue ? "bg-slate-800 text-slate-600" : "bg-brand text-slate-900 active:bg-brand-light"}`}>+</button>
                       </div>
                     )}
                   </div>
@@ -274,18 +309,40 @@ export default function ChecklistClient({ checklist }: { checklist: Checklist })
           {tab === "notes" && (
             <div className="pt-1.5">
               {NOTE_CATEGORIES.map(cat => {
-                const lines = noteLines(notes[cat.key]);
+                const comments = noteComments(notes[cat.key]);
+                // Written comments first; what the visit wrote itself stays together below them.
+                const own = comments.filter(c => c.kind !== "auto");
+                const auto = comments.filter(c => c.kind === "auto");
                 const open = openCat === cat.key;
+                const here = edit?.key === cat.key ? edit : null;
+                const edited = here && here.from !== null ? comments.find(c => c.text === here.from) : undefined;
+                const last = own[own.length - 1] ?? auto[auto.length - 1];
+                const editor = (c?: NoteComment) => here && (
+                  <CommentEditor key={`edit-${here.id}`} edit={here} onChange={setEdit} onDone={saveEdit}
+                    label={c ? `Edit a comment on ${cat.label}` : `New comment on ${cat.label}`}
+                    placeholder={`A line about ${cat.label.toLowerCase()}…`}
+                    onDelete={c ? () => { actions.editLine(cat.key, c.text, ""); setEdit(null); } : undefined} />
+                );
+                const row = (c: NoteComment, i: number) => c === edited ? editor(c) : (
+                  <button key={`${c.kind}-${i}`} type="button" onClick={() => startEdit(cat.key, c)}
+                    className={`flex w-full gap-1.5 py-1.5 text-left text-[14.5px] leading-snug cursor-text ${c.kind === "auto" ? "text-slate-400" : "text-slate-300"}`}>
+                    <span className="flex h-[20px] w-[20px] shrink-0 items-center justify-center text-[13px]" aria-hidden="true">
+                      {c.kind === "up" || c.kind === "down" ? THUMB[c.kind] : <span className="h-[5px] w-[5px] rounded-full bg-slate-600" />}
+                    </span>
+                    {(c.kind === "up" || c.kind === "down") && <span className="sr-only">{c.kind === "up" ? "Thumbs up:" : "Thumbs down:"}</span>}
+                    <span className="min-w-0 flex-1 whitespace-pre-line [overflow-wrap:anywhere]">{c.text}</span>
+                  </button>
+                );
                 return (
                   <div key={cat.key} className="border-t border-slate-400/15 last:border-b">
                     <button type="button" aria-expanded={open}
-                      onClick={() => { setOpenCat(open ? null : cat.key); setAdding(false); setEditing(null); setDraft(""); }}
+                      onClick={() => { saveEdit(); setOpenCat(open ? null : cat.key); }}
                       className="flex w-full items-center gap-3 py-2.5 text-left cursor-pointer">
                       <span className="min-w-0 flex-1">
                         <span className="block text-[16.5px] font-bold">{cat.label}</span>
                         {!open && (
-                          <span className={`mt-0.5 block truncate text-[12.5px] ${lines.length ? "text-slate-500" : "text-brand"}`}>
-                            {lines.length ? lines[lines.length - 1] : "Nothing yet"}
+                          <span className={`mt-0.5 block truncate text-[12.5px] ${last ? "text-slate-500" : "text-brand"}`}>
+                            {last ? `${last.kind === "up" || last.kind === "down" ? `${THUMB[last.kind]} ` : ""}${last.text.split("\n")[0]}` : "Nothing yet"}
                           </span>
                         )}
                       </span>
@@ -293,25 +350,17 @@ export default function ChecklistClient({ checklist }: { checklist: Checklist })
                     </button>
                     {open && (
                       <div className="pb-3">
-                        {lines.map((line, i) =>
-                          editing?.line === line && editing.key === cat.key ? (
-                            <LineEditor key={i} value={draft} onChange={setDraft} label={`Edit a line of ${cat.label}`}
-                              onSave={saveLine} onCancel={() => { setEditing(null); setDraft(""); }}
-                              onDelete={() => { actions.editLine(cat.key, line, ""); setEditing(null); setDraft(""); }} />
-                          ) : (
-                            <button key={i} type="button" onClick={() => { setEditing({ key: cat.key, line }); setAdding(false); setDraft(line); }}
-                              className="relative block w-full py-1.5 pl-4 text-left text-[14.5px] leading-snug text-slate-300 before:absolute before:left-[3px] before:top-[13px] before:h-[5px] before:w-[5px] before:rounded-full before:bg-slate-600 cursor-text">
-                              {line}
-                            </button>
-                          )
-                        )}
-                        {adding ? (
-                          <LineEditor value={draft} onChange={setDraft} label={`New line for ${cat.label}`}
-                            placeholder={`A line about ${cat.label.toLowerCase()}…`}
-                            onSave={saveLine} onCancel={() => { setAdding(false); setDraft(""); }} />
-                        ) : !editing && (
-                          <button type="button" onClick={() => { setAdding(true); setDraft(""); }}
+                        {own.map(row)}
+                        {here && !edited && editor()}
+                        {!(here && !edited && !here.draft.trim()) && (
+                          <button type="button" onClick={() => startEdit(cat.key, null)}
                             className="mt-2 py-1.5 text-[11px] font-bold uppercase tracking-[0.14em] text-brand cursor-pointer">+ Add a line</button>
+                        )}
+                        {auto.length > 0 && (
+                          <>
+                            <p className="mt-3 pb-0.5 text-[11px] font-bold uppercase tracking-[0.14em] text-slate-500">Generated</p>
+                            {auto.map(row)}
+                          </>
                         )}
                       </div>
                     )}
@@ -440,7 +489,19 @@ export default function ChecklistClient({ checklist }: { checklist: Checklist })
                 <div key={g.title}>
                   <h3 className="pt-5 pb-1 text-[22px] font-bold">{g.title}</h3>
                   {g.list.map(t => {
-                    const done = !!t.checked || !!t.skipped;
+                    const done = taskDone(t);
+                    if (t.id === ENTRANCE) return (
+                      <div key={t.id} className="flex items-center gap-3 border-t border-slate-400/15 py-3 last:border-b">
+                        <span className={`min-w-0 flex-1 text-[15px] font-semibold leading-tight ${done ? "text-slate-500" : "text-slate-50"}`}>{taskLabel(t.label)}</span>
+                        {t.skipped && <span className="text-[11px] font-bold uppercase tracking-[0.14em] text-slate-600">Skipped</span>}
+                        <div className="flex shrink-0 gap-1.5">
+                          <PhotoCheck letter="H" on={!!t.checked} label="Horizontal photo of the park entrance"
+                            onClick={() => actions.setItem(t.id, { checked: !t.checked, ...(t.skipped ? { skipped: false } : {}) })} />
+                          <PhotoCheck letter="V" on={!!t.photoV} label="Vertical photo of the park entrance"
+                            onClick={() => actions.setItem(t.id, { photoV: !t.photoV, ...(t.skipped ? { skipped: false } : {}) })} />
+                        </div>
+                      </div>
+                    );
                     return (
                       <button key={t.id} type="button" aria-pressed={done}
                         onClick={() => actions.setItem(t.id, t.skipped ? { skipped: false, checked: true } : { checked: !t.checked })}
@@ -557,7 +618,11 @@ export default function ChecklistClient({ checklist }: { checklist: Checklist })
                 <p className="mt-1.5 text-[13.5px] text-slate-400">These are still open:</p>
                 <ul className="mt-3 space-y-1.5 text-sm text-slate-300">
                   {missingPhotos > 0 && <li className="before:mr-2.5 before:inline-block before:h-1.5 before:w-1.5 before:rounded-full before:bg-brand before:align-[2px]">{missingPhotos} coaster photo{missingPhotos === 1 ? "" : "s"}</li>}
-                  {openTasks.map(t => <li key={t.id} className="before:mr-2.5 before:inline-block before:h-1.5 before:w-1.5 before:rounded-full before:bg-brand before:align-[2px]">{taskLabel(t.label)}</li>)}
+                  {openTasks.map(t => (
+                    <li key={t.id} className="before:mr-2.5 before:inline-block before:h-1.5 before:w-1.5 before:rounded-full before:bg-brand before:align-[2px]">
+                      {taskLabel(t.label)}{t.id === ENTRANCE && (t.checked || t.photoV) ? `, ${t.checked ? "vertical" : "horizontal"} photo` : ""}
+                    </li>
+                  ))}
                 </ul>
                 <SheetButtons primary="Complete anyway" onPrimary={complete} secondary="Not yet" onSecondary={() => setSheet(null)} />
               </>
@@ -570,7 +635,7 @@ export default function ChecklistClient({ checklist }: { checklist: Checklist })
                 <div className="mt-5 grid grid-cols-2 gap-x-3 gap-y-4">
                   <Stat value={formatDuration(elapsedAt(Date.now()))} label="in the park" />
                   <Stat value={String(coasters.reduce((a, c) => a + (c.rideCount || 0), 0))} label={`rides on ${coasters.filter(c => (c.rideCount || 0) > 0).length} coasters`} />
-                  <Stat value={String(NOTE_CATEGORIES.reduce((a, c) => a + noteLines(notes[c.key]).length, 0))} label="lines of notes" />
+                  <Stat value={String(NOTE_CATEGORIES.reduce((a, c) => a + noteComments(notes[c.key]).length, 0))} label="notes" />
                   <Stat value={String(loggedQueues.length)} label="queues timed" />
                 </div>
                 <Link href={`/?modal=true&importChecklist=${checklist.slug}`}
@@ -653,17 +718,44 @@ function PhotoCheck({ letter, on, label, onClick }: { letter: string; on: boolea
   );
 }
 
-function LineEditor({ value, onChange, onSave, onCancel, onDelete, label, placeholder }: {
-  value: string; onChange: (v: string) => void; onSave: () => void; onCancel: () => void; onDelete?: () => void; label: string; placeholder?: string;
+/**
+ * One comment being written. Enter is a line break in the same comment. There
+ * is no Save: `onDone` runs when the comment is left, and the page saves it
+ * itself when something else is pressed or the phone is put away.
+ */
+function CommentEditor({ edit, onChange, onDone, onDelete, label, placeholder }: {
+  edit: Edit; onChange: (e: Edit) => void; onDone: () => void; onDelete?: () => void; label: string; placeholder?: string;
 }) {
+  const box = useRef<HTMLDivElement>(null);
+  const area = useRef<HTMLTextAreaElement>(null);
+  // Leaving is only known a moment after the blur: a press on a thumb comes straight back.
+  const leaving = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const stay = () => { if (leaving.current) { clearTimeout(leaving.current); leaving.current = null; } };
+  useEffect(() => () => { if (leaving.current) clearTimeout(leaving.current); }, []);
+  const thumb = (kind: "up" | "down") => (
+    <button type="button" aria-pressed={edit.kind === kind} aria-label={kind === "up" ? "Thumbs up" : "Thumbs down"}
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={() => { onChange({ ...edit, kind: edit.kind === kind ? null : kind }); area.current?.focus(); }}
+      className={`flex h-9 w-[52px] items-center justify-center rounded-[11px] border text-[17px] leading-none cursor-pointer ${edit.kind === kind ? "border-brand bg-brand/15" : "border-[#2b3a57] grayscale opacity-50"}`}>
+      {THUMB[kind]}
+    </button>
+  );
   return (
-    <div className="mt-2 flex flex-col gap-1.5">
-      <textarea autoFocus value={value} onChange={(e) => onChange(e.target.value)} aria-label={label} placeholder={placeholder} rows={3}
+    <div ref={box} className="mt-2 flex flex-col gap-1.5" onFocus={stay}
+      onBlur={(e) => {
+        if (box.current?.contains(e.relatedTarget as Node | null)) return;
+        stay();
+        leaving.current = setTimeout(() => { leaving.current = null; if (!box.current?.contains(document.activeElement)) onDone(); }, 200);
+      }}>
+      <textarea ref={area} autoFocus value={edit.draft} onChange={(e) => onChange({ ...edit, draft: e.target.value })} aria-label={label} placeholder={placeholder} rows={3}
         className="w-full resize-y rounded-xl border-[1.5px] border-brand bg-[#16223a] px-3 py-2.5 text-[15px] leading-snug text-slate-50 placeholder-slate-500 focus:outline-none" />
-      <div className="flex justify-end gap-5">
-        {onDelete && <button type="button" onClick={onDelete} className="mr-auto py-2 text-[11px] font-bold uppercase tracking-[0.14em] text-rose-400 cursor-pointer">Delete</button>}
-        <button type="button" onClick={onCancel} className="py-2 text-[11px] font-bold uppercase tracking-[0.14em] text-slate-400 cursor-pointer">Cancel</button>
-        <button type="button" onClick={onSave} disabled={!value.trim()} className="py-2 text-[11px] font-bold uppercase tracking-[0.14em] text-brand disabled:text-slate-600 cursor-pointer">Save line</button>
+      <div className="flex items-center gap-2">
+        {thumb("up")}
+        {thumb("down")}
+        {onDelete && (
+          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={onDelete}
+            className="ml-auto py-2 text-[11px] font-bold uppercase tracking-[0.14em] text-rose-400 cursor-pointer">Delete</button>
+        )}
       </div>
     </div>
   );

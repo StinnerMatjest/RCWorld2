@@ -11,6 +11,8 @@ import dynamic from "next/dynamic";
 // The rating editor (date picker, animation library, rank lanes) is admin-only
 // and opens via ?modal=true. Loaded on demand so visitors never download it.
 const RatingModal = dynamic(() => import("./components/RatingModal"), { ssr: false });
+// Admin only: the shortcut to the checklist of a visit in progress.
+const ActiveVisitLink = dynamic(() => import("./components/checklists/ActiveVisitLink"), { ssr: false });
 import { useSearch } from "./context/SearchContext";
 import { useAdminMode } from "@/app/context/AdminModeContext";
 import { COVER_UPSCALE_TOLERANCE, coverVariantUrl, exactCoverSrc, isR2Image, isWebFormat, sharperSource, VARIANT_WIDTHS, variantKey } from "@/app/lib/imageVariants";
@@ -790,6 +792,7 @@ const Home = ({ initialRatings, initialParks, initialAdminMode, initialIsMobile 
 
   return (
     <main id="top" className="relative z-0 bg-[#0f172a] overflow-visible min-h-screen">
+      {adminView && <ActiveVisitLink />}
       {isMobileLayout ? (
       /* Mobile: horizontal swipe carousel. The whole strip fades in as one
          composite once the gate opens — see the reveal gate above. */

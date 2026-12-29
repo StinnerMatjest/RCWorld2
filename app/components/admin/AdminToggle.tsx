@@ -8,8 +8,8 @@ import AuthenticationModal from "./AuthenticationModal";
 const AdminToggle = () => {
   const { isAdminMode, toggleAdminMode, welcomeMessage } = useAdminMode();
   const pathname = usePathname();
-  // Rankle's mobile bet sheet, the clean-up tool's Save bar and the trip planner's pages dock to the bottom edge; keep the toggle out of their way
-  const hideOnMobile = pathname?.startsWith("/games/rankle") || pathname?.startsWith("/cleanup") || pathname?.startsWith("/planner");
+  // Rankle's mobile bet sheet, the clean-up tool's Save bar, the trip planner's pages and a visit checklist's Complete bar dock to the bottom edge; keep the toggle out of their way
+  const hideOnMobile = pathname?.startsWith("/games/rankle") || pathname?.startsWith("/cleanup") || pathname?.startsWith("/planner") || pathname?.startsWith("/checklists/");
 
   const [unlocked, setUnlocked] = useState(false);
   const [showAuth, setShowAuth] = useState(false);

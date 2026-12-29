@@ -200,7 +200,8 @@ export function useChecklistSync(checklist: Checklist) {
     if (opts?.debounce) {
       noteTimerRef.current = setTimeout(() => { noteTimerRef.current = null; void flush(); }, opts.debounce);
     } else {
-      void flush();
+      // A comment saved as the phone is put away still gets sent.
+      void flush({ keepalive: document.visibilityState === "hidden" });
     }
   }, [slug, bump, flush]);
 
@@ -292,11 +293,13 @@ export function useChecklistSync(checklist: Checklist) {
     setPhoto(item: string, which: "h" | "v", value: boolean) {
       enqueue({ t: "item", item, set: which === "h" ? { checked: value } : { photoV: value } });
     },
-    addLine(key: string, text: string) {
-      if (text.trim()) enqueue({ t: "line", key, text: text.trim() });
+    /** A new comment in a note, with the thumb picked for it (null: none). */
+    addLine(key: string, text: string, kind?: "up" | "down" | null) {
+      if (text.trim()) enqueue({ t: "line", key, text: text.trim(), ...(kind ? { kind } : {}) });
     },
-    editLine(key: string, from: string, to: string) {
-      enqueue({ t: "lineEdit", key, from, to: to.trim() });
+    /** A comment changed (`to` empty: removed). `kind` left out keeps its thumb; null takes it off. */
+    editLine(key: string, from: string, to: string, kind?: "up" | "down" | null) {
+      enqueue({ t: "lineEdit", key, from, to: to.trim(), ...(kind === undefined ? {} : { kind: kind ?? "none" }) });
     },
     /** Starts timing a queue (ending any other) and returns its id. */
     queueStart(item: string, board: number | null) {

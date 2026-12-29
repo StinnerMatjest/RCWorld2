@@ -5,8 +5,19 @@ import { PARK_PICK } from "@/app/lib/checklistOps";
 import { ensureChecklistSchema } from "@/app/lib/checklistStore";
 
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
+    // ?active: only the visit in progress (started, not completed), for the front page's shortcut.
+    if (new URL(request.url).searchParams.has("active")) {
+      const active = await pool.query(
+        `SELECT slug, title FROM checklists
+         WHERE is_finished IS NOT TRUE AND visit_start IS NOT NULL
+         ORDER BY visit_start DESC, id DESC
+         LIMIT 1`
+      );
+      return NextResponse.json({ active: active.rows[0] ?? null }, { status: 200, headers: { "Cache-Control": "no-store" } });
+    }
+
     const query = `
       SELECT
         id,
