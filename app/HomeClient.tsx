@@ -723,6 +723,23 @@ const Home = ({ initialRatings, initialParks, initialAdminMode, initialIsMobile 
     fetchRatingsAndParks();
   }, []);
 
+  // The server sends a fresh list when the page is shown again (a rating was
+  // just submitted and its window closed): show that, not the list from before.
+  useEffect(() => { if (initialRatings) setRatings(initialRatings); }, [initialRatings]);
+  useEffect(() => { if (initialParks) setParks(initialParks); }, [initialParks]);
+
+  // Drafts are only sent to admins. A page drawn before the login has none, so
+  // a park with only a draft looked unrated: get the list again once admin mode is on.
+  useEffect(() => {
+    if (!hydrated || !isAdminMode || initialAdminMode) return;
+    let gone = false;
+    fetch("/api/ratings", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => { if (!gone && d && Array.isArray(d.ratings)) setRatings(d.ratings); })
+      .catch(() => {});
+    return () => { gone = true; };
+  }, [hydrated, isAdminMode, initialAdminMode]);
+
   useLayoutEffect(() => {
     const el = carouselRef.current;
     if (!el) return;

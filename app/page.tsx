@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { cookies, headers } from "next/headers";
 import HomeClient from "./HomeClient";
-import { isAdminRequest } from "@/app/lib/adminAuth";
+import { ADMIN_COOKIE, isAdminRequest } from "@/app/lib/adminAuth";
 import type { Visit, Park } from "@/app/types";
 
 export const metadata: Metadata = {
@@ -26,10 +26,18 @@ export const dynamic = "force-dynamic";
 
 const BASE = process.env.NEXT_PUBLIC_API_BASE_URL;
 
-async function getInitialData(): Promise<{ ratings?: Visit[]; parks?: Park[] }> {
+/**
+ * `adminCookie`: the visitor's admin cookie, if it is a valid one. The ratings
+ * API only gives drafts (unpublished visits) to admins, so an admin's list is
+ * asked for with the cookie and never cached. Without it a park whose only
+ * visit is a draft came back with no rating, and showed as "Pending Setup".
+ */
+async function getInitialData(adminCookie: string | null): Promise<{ ratings?: Visit[]; parks?: Park[] }> {
   try {
     const [ratingsRes, parksRes] = await Promise.all([
-      fetch(`${BASE}api/ratings`, { cache: "force-cache", next: { tags: ["content"] } }),
+      adminCookie
+        ? fetch(`${BASE}api/ratings`, { cache: "no-store", headers: { cookie: `${ADMIN_COOKIE}=${adminCookie}` } })
+        : fetch(`${BASE}api/ratings`, { cache: "force-cache", next: { tags: ["content"] } }),
       fetch(`${BASE}api/parks`, { cache: "force-cache", next: { tags: ["content"] } }),
     ]);
     if (!ratingsRes.ok || !parksRes.ok) return {};
@@ -53,9 +61,10 @@ function forCards(p: Park): Park {
 export default async function Page() {
   // The admin cookie is readable server-side, so admins get the admin grid
   // (pending parks, drafts) in the SSR HTML — no post-hydration reshuffle.
-  const [{ ratings, parks }, initialAdminMode, headerList] = await Promise.all([
-    getInitialData(),
-    isAdminRequest({ cookies: await cookies() }),
+  const cookieStore = await cookies();
+  const initialAdminMode = await isAdminRequest({ cookies: cookieStore });
+  const [{ ratings, parks }, headerList] = await Promise.all([
+    getInitialData(initialAdminMode ? (cookieStore.get(ADMIN_COOKIE)?.value ?? null) : null),
     headers(),
   ]);
   // The card strip (phones) and the card grid (tablets and up) used to both be
